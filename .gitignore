@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# VS Code
+.vscode/
+
+# Experiment outputs
+outputs/
+results/
+checkpoints/
+logs/
+
+# Model files
+*.pt
+*.pth
+
+# Figures
+*.png
+*.pdf
+*.svg
+
+# Jupyter
+.ipynb_checkpoints/
