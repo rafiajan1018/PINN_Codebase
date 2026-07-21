@@ -1,14 +1,33 @@
+from pathlib import Path
+import sys
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
 import os
 import numpy as np
 import torch
 import torch.nn as nn
 import matplotlib
 
-import diagnostics
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from src import diagnostics
+from src.em_scheme import energy_momentum_solver
+from src.plot import *
+
+
 from scipy.integrate import solve_ivp
-from em_scheme import energy_momentum_solver
+from src.mechanics import (
+hamiltonian_torch,
+    hamiltonian_numpy,
+    linear_momentum_torch,
+    linear_momentum_numpy,
+    angular_momentum_torch,
+    angular_momentum_numpy,
+    grad_state,
+    finite_diff_state_derivative,
+    rhs_numpy,
+)
 
 torch.manual_seed(0)
 torch.set_default_dtype(torch.float64)
@@ -18,18 +37,18 @@ torch.set_default_dtype(torch.float64)
 # ===============================================================
 
 # Training
-num_epochs = 1000
+num_epochs = 5000
 learning_rate = 1e-3
 grad_clip_max_norm = 1.0
 # L-BFGS refinement (stage 2, starts from the best Adam checkpoint)
-lbfgs_steps = 50
-lbfgs_max_iter = 20
-lbfgs_history_size = 50
+lbfgs_steps = 15
+lbfgs_max_iter = 150
+lbfgs_history_size = 20
 # Loss weights
-lambda_eq = 0.333
-lambda_H = 0.222
-lambda_P = 0.222
-lambda_L = 0.222
+lambda_eq = 0.4545
+lambda_H = 0.1818
+lambda_P = 0.1818
+lambda_L = 0.1818
 
 # Causal weighting (Wang et al.) - forces early times to be fit
 # before later times are allowed to dominate the loss
@@ -43,11 +62,11 @@ lambda_L = 0.222
 
 
 # Time domain
-t_end = 2.0            # final, full target domain
+t_end = 10.0            # final, full target domain
 # t_end_start = 2.0        # training window width at epoch 0
 # curriculum_epochs = 12000  # epoch at which window reaches t_end (then held fixed)
-num_train_points = 250   # collocation points (resampled uniformly at random each epoch)
-num_eval_points = 300
+num_train_points = 1000  # collocation points (resampled uniformly at random each epoch)
+num_eval_points = 500
 
 # Spring constant
 k = 1.0
@@ -140,102 +159,48 @@ class PINN(nn.Module):
         return torch.cat([state6, p2], dim=1)            # (N, 8): q1, q2, p1, p2
 
     
+# ===============================================================
+# Experiment Configuration
+# ===============================================================
 
-def grad_state(state, t):
-    grads = []
-    for i in range(state.shape[1]):
-        g = torch.autograd.grad(
-            state[:, i].sum(),
-            t,
-            create_graph=True,
-            retain_graph=True,
-        )[0]
-        grads.append(g)
-    return torch.cat(grads, dim=1)
+EXPERIMENT = {
+
+    "name": "decrease  lbfgs_steps and num_train_points ",
+
+    "description": "Testing on 15 steps, 1000 points",
+
+    "epochs": num_epochs,
+
+    "learning_rate": learning_rate,
+
+    "lambda_H": lambda_H,
+
+    "lambda_P": lambda_P,
+
+    "lambda_L": lambda_L,
+
+    "t_max": t_end,
+
+    # "hidden_layers": hidden_layers,
+
+    "hidden_dimension": 128,
+
+    #"optimizer": "Adam",
+
+    "comments": "Initial lambda tuning experiment."
+
+}
 
 
-def finite_diff_state_derivative(state, t):
-    t = t.squeeze(-1)
-    dt = torch.diff(t)
-    ds = torch.diff(state, dim=0)
-    deriv = torch.empty_like(state)
-    deriv[0] = ds[0] / dt[0]
-    deriv[-1] = ds[-1] / dt[-1]
-    if state.shape[0] > 2:
-        deriv[1:-1] = (state[2:] - state[:-2]) / (t[2:] - t[:-2]).unsqueeze(1)
-    return deriv
 
 
-def hamiltonian(state, k_val):
-    q1 = state[:, :2]
-    q2 = state[:, 2:4]
-    p1 = state[:, 4:6]
-    p2 = state[:, 6:8]
 
-    kinetic = 0.5 * (p1.pow(2).sum(dim=1) + p2.pow(2).sum(dim=1))
-    potential = 0.5 * k_val * ((q1 - q2).pow(2).sum(dim=1))
-    return kinetic + potential
 
-def linear_momentum(state):
-    """
-    Total linear momentum of the two-particle Hamiltonian system.
 
-    Parameters
-    ----------
-    state : tensor of shape (N, 8)
-
-    Returns
-    -------
-    tensor of shape (N, 2)
-        [Px, Py]
-    """
-
-    p1 = state[:, 4:6]
-    p2 = state[:, 6:8]
-
-    P = p1 + p2
-
-    return P
  
-def angular_momentum(state):
-    """
-    Total angular momentum (scalar) of the two-particle Hamiltonian system.
 
-    Parameters
-    ----------
-    state : tensor of shape (N, 8)
 
-    Returns
-    -------
-    tensor of shape (N,)
-    """
 
-    q1 = state[:, 0:2]
-    q2 = state[:, 2:4]
-
-    p1 = state[:, 4:6]
-    p2 = state[:, 6:8]
-
-    L1 = q1[:, 0] * p1[:, 1] - q1[:, 1] * p1[:, 0]
-    L2 = q2[:, 0] * p2[:, 1] - q2[:, 1] * p2[:, 0]
-
-    L = L1 + L2
-
-    return L
-
-def rhs_numpy(t, y):
-    q1 = y[:2]
-    q2 = y[2:4]
-    p1 = y[4:6]
-    p2 = y[6:8]
-
-    diff = q1 - q2
-    dq1 = p1
-    dq2 = p2
-    dp1 = -k * diff
-    dp2 = +k * diff
-
-    return np.concatenate([dq1, dq2, dp1, dp2])
 
 
 # def current_t_end(step):
@@ -272,9 +237,9 @@ optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
 
 # init_state_torch = torch.tensor(y0.reshape(1, -1), dtype=torch.float64, device=device)
 # init_state_torch = init_state_torch.requires_grad_(True)
-H0 = hamiltonian(init_state_torch, k).mean().detach()
-P0 = linear_momentum(init_state_torch).detach()
-L0 = angular_momentum(init_state_torch).detach()
+H0 = hamiltonian_torch(init_state_torch, k).mean().detach()
+P0 = linear_momentum_torch(init_state_torch).detach()
+L0 = angular_momentum_torch(init_state_torch).detach()
 train_losses = []
 test_losses = []
 eq_losses = []
@@ -303,9 +268,9 @@ def evaluate_test():
         rhs_t = torch.cat([p1_t, p2_t, -k * diff_t, k * diff_t], dim=1)
 
         test_eq_loss = ((test_state_dt - rhs_t) ** 2).mean()
-        test_ham_loss = ((hamiltonian(test_state, k) - H0) ** 2).mean()
-        test_mom_loss = ((linear_momentum(test_state) - P0) ** 2).mean()
-        test_angular_loss = ((angular_momentum(test_state) - L0) ** 2).mean()
+        test_ham_loss = ((hamiltonian_torch(test_state, k) - H0) ** 2).mean()
+        test_mom_loss = ((linear_momentum_torch(test_state) - P0) ** 2).mean()
+        test_angular_loss = ((angular_momentum_torch(test_state) - L0) ** 2).mean()
 
         test_loss = (lambda_eq * test_eq_loss + lambda_H * test_ham_loss + lambda_L * test_angular_loss)
 
@@ -346,11 +311,11 @@ for step in range(num_epochs):
     #     causal_w = torch.exp(-causal_eps * (cum_res - cum_res[0]))
 
     eq_loss = ((state_dt - rhs) ** 2).mean()
-    H = hamiltonian(state, k)
+    H = hamiltonian_torch(state, k)
     ham_loss = ((H - H0) ** 2).mean()
-    P = linear_momentum(state)
+    P = linear_momentum_torch(state)
     mom_loss = ((P - P0) ** 2).mean()
-    L = angular_momentum(state)
+    L = angular_momentum_torch(state)
     angular_loss = ((L - L0)**2).mean()
     # t0 = torch.zeros(1, 1, dtype=torch.float64, device=device)
     # state0 = model(t0)
@@ -415,7 +380,7 @@ for step in range(num_epochs):
         best_train_step = step
 
 
-    if step % 1 == 0:
+    if step % 500 == 0:
         print(
             f"step {step:4d} | train={train_loss.item():.4e} | test={test_loss.item():.4e}"
             # f"| raw eq={eq_loss.item():.3e} H={ham_loss.item():.3e} "
@@ -458,9 +423,9 @@ def lbfgs_closure():
     rhs = torch.cat([p1, p2, -k * diff, k * diff], dim=1)
 
     eq_loss = ((state_dt - rhs) ** 2).mean()
-    ham_loss = ((hamiltonian(state, k) - H0) ** 2).mean()
-    mom_loss = ((linear_momentum(state) - P0) ** 2).mean()
-    angular_loss = ((angular_momentum(state) - L0) ** 2).mean()
+    ham_loss = ((hamiltonian_torch(state, k) - H0) ** 2).mean()
+    mom_loss = ((linear_momentum_torch(state) - P0) ** 2).mean()
+    angular_loss = ((angular_momentum_torch(state) - L0) ** 2).mean()
 
     lbfgs_last["eq"] = eq_loss.item()
     lbfgs_last["ham"] = ham_loss.item()
@@ -471,11 +436,14 @@ def lbfgs_closure():
     loss.backward()
     return loss
 
+prev_test_loss = best_test_loss
 for lbfgs_step in range(lbfgs_steps):
     train_loss = optimizer_lbfgs.step(lbfgs_closure)
 
     test_loss, test_eq_loss, test_ham_loss, test_mom_loss, test_angular_loss = evaluate_test()
-
+    
+    
+    
     step = num_epochs + lbfgs_step
     train_losses.append(train_loss.item())
     test_losses.append(test_loss.item())
@@ -491,7 +459,7 @@ for lbfgs_step in range(lbfgs_steps):
     if test_loss.item() < best_test_loss:
         best_test_loss = test_loss.item()
         best_step = step
-        best_model_state = {k: v.clone() for k, v in model.state_dict().items()}
+        best_model_state = {key: v.clone() for key, v in model.state_dict().items()}
 
     if train_loss.item() < best_train_loss:
         best_train_loss = train_loss.item()
@@ -515,9 +483,9 @@ with torch.no_grad():
     final_rhs = torch.cat([fp1, fp2, -k * fdiff, k * fdiff], dim=1)
 
     final_eq_loss = ((final_state_dt - final_rhs) ** 2).mean()
-    final_ham_loss = ((hamiltonian(final_state, k) - H0) ** 2).mean()
-    final_mom_loss = ((linear_momentum(final_state) - P0) ** 2).mean()
-    final_angular_loss = ((angular_momentum(final_state) - L0) ** 2).mean()
+    final_ham_loss = ((hamiltonian_torch(final_state, k) - H0) ** 2).mean()
+    final_mom_loss = ((linear_momentum_torch(final_state) - P0) ** 2).mean()
+    final_angular_loss = ((angular_momentum_torch(final_state) - L0) ** 2).mean()
 
 print("Final raw loss magnitudes (best checkpoint):")
 print(f"  eq_loss  = {final_eq_loss.item():.4e}")
@@ -532,7 +500,7 @@ t_grid = np.linspace(0.0, t_end, num_eval_points)
 sol = solve_ivp(
     rhs_numpy,
     (0.0, t_end),
-    y0,
+    y0,args=(k,),
     t_eval=t_grid,
     method=solver_method,
     rtol=solver_rtol,
@@ -558,31 +526,34 @@ with torch.no_grad():
 # -----------------------------
 # Verify trajectories
 # -----------------------------
-print()
-print("Trajectory shapes")
-print("-----------------")
-print("PINN  :", z_pinn.shape)
-print("SciPy :", z_scipy.shape)
-print("EM    :", z_em.shape)
+# print()
+# print("Trajectory shapes")
+# print("-----------------")
+# print("PINN  :", z_pinn.shape)
+# print("SciPy :", z_scipy.shape)
+# print("EM    :", z_em.shape)
 
+# print("z_pinn[0]  :", z_pinn[0])
+# print("z_scipy[0] :", z_scipy[0])
+# print("y0         :", y0)
 # ===============================================================
 # Diagnostics
 # ===============================================================
 
 # Hamiltonian
-H_pinn = diagnostics.hamiltonian(z_pinn, k)
-H_scipy = diagnostics.hamiltonian(z_scipy, k)
-H_em = diagnostics.hamiltonian(z_em, k)
+H_pinn = hamiltonian_numpy(z_pinn, k)
+H_scipy = hamiltonian_numpy(z_scipy, k)
+H_em = hamiltonian_numpy(z_em, k)
 
 # Linear Momentum
-P_pinn = diagnostics.linear_momentum(z_pinn)
-P_scipy = diagnostics.linear_momentum(z_scipy)
-P_em = diagnostics.linear_momentum(z_em)
+P_pinn = linear_momentum_numpy(z_pinn)
+P_scipy =linear_momentum_numpy(z_scipy)
+P_em = linear_momentum_numpy(z_em)
 
 # Angular Momentum
-L_pinn = diagnostics.angular_momentum(z_pinn)
-L_scipy = diagnostics.angular_momentum(z_scipy)
-L_em = diagnostics.angular_momentum(z_em)
+L_pinn = angular_momentum_numpy(z_pinn)
+L_scipy = angular_momentum_numpy(z_scipy)
+L_em = angular_momentum_numpy(z_em)
 
 # Trajectory Errors
 err_pinn = diagnostics.trajectory_error(z_pinn, z_scipy)
@@ -647,235 +618,63 @@ P_err_em = np.linalg.norm(P_em - P_em[0], axis=1)
 L_err_pinn = np.abs(L_pinn - L_pinn[0])
 L_err_scipy = np.abs(L_scipy - L_scipy[0])
 L_err_em = np.abs(L_em - L_em[0])
+
+# ============================================================
+# Create Experiment Folder
+# ============================================================
+
+output_dir = create_experiment_folder(EXPERIMENT)
+
+write_description(output_dir, EXPERIMENT)
+
+save_config(output_dir, EXPERIMENT)
+# )
 # -----------------------------
 # Plotting
 # -----------------------------
-os.makedirs("outputs_pure_hybrid", exist_ok=True)
-plt.rcParams.update({"font.size": 13})
 
-fig, axes = plt.subplots(1, 2, figsize=(8, 5))
+plot_training_results(
+    train_losses,
+    test_losses,
+    best_step,
+    eq_losses,
+    ham_losses,
+    linear_momentum_losses,
+    angular_momentum_losses,
+    t_grid,
+    z_pinn,
+    output_dir,
+)
 
-axes[0].plot(train_losses, linewidth=2, label="train loss", color="tab:blue")
-axes[0].plot(test_losses, linewidth=2, label="test loss", color="tab:orange")
-axes[0].axvline(best_step, color="red", linestyle="--", linewidth=1.5, label=f"best @ step {best_step}")
-axes[0].set_yscale("log")
-axes[0].set_xlabel("training step")
-axes[0].set_ylabel("loss")
-axes[0].set_title("Loss history")
-axes[0].legend(loc="best")
-
-axes[1].plot(t_grid, z_pinn[:, 0], linewidth=2, label="PINN q1x", color="tab:blue")
-axes[1].plot(t_grid, sol.y[0], "--", linewidth=2, label="SciPy q1x", color="tab:blue", alpha=0.6)
-axes[1].plot(t_grid, z_pinn[:, 4], linewidth=2, label="PINN p1x", color="tab:orange")
-axes[1].plot(t_grid, sol.y[4], "--", linewidth=2, label="SciPy p1x", color="tab:orange", alpha=0.6)
-axes[1].set_xlabel("time")
-axes[1].set_ylabel("state")
-axes[1].set_title("PINN vs SciPy")
-axes[1].legend(loc="best")
-
-plt.tight_layout()
-plt.savefig("outputs_pure_hybrid/hamiltonian_pinn_results.png", dpi=300)
-print("Saved plot to outputs_pure_hybrid/hamiltonian_pinn_results.png")
-
-# ===============================================================
-# Phase Portraits
-# ===============================================================
-
-fig, axes = plt.subplots(1, 2, figsize=(12,5))
-
-# ---------------------------------------------------------------
-# Left subplot : (q1x, p1x)
-# ---------------------------------------------------------------
-
-axes[0].plot(z_pinn[:,0], z_pinn[:,4], linewidth=2, label="PINN")
-axes[0].plot(z_scipy[:,0], z_scipy[:,4], "--", linewidth=2, label="SciPy")
-axes[0].plot(z_em[:,0], z_em[:,4], ":", linewidth=2, label="González EM")
-axes[0].set_xlabel(r"$q_{1x}$")
-axes[0].set_ylabel(r"$p_{1x}$")
-axes[0].set_title(r"$(q_{1x},\,p_{1x})$")
-axes[0].grid(True)
+plot_conservation_errors(
+    t_grid,
+    H_err_pinn,
+    H_err_em,
+    P_err_pinn,
+    P_err_em,
+    L_err_pinn,
+    L_err_em,
+    output_dir,
+)
 
 
 
-# ---------------------------------------------------------------
-# Right subplot : (q1y, p1y)
-# ---------------------------------------------------------------
-
-axes[1].plot(z_pinn[:,1], z_pinn[:,5], linewidth=2,   label="PINN")
-axes[1].plot(z_scipy[:,1], z_scipy[:,5], "--", linewidth=2, label="SciPy")
-axes[1].plot(z_em[:,1], z_em[:,5],  ":",  linewidth=2, label="González EM")
-axes[1].set_xlabel(r"$q_{1y}$")
-axes[1].set_ylabel(r"$p_{1y}$")
-axes[1].set_title(r"$(q_{1y},\,p_{1y})$")
-axes[1].grid(True)
 
 
 
-# ---------------------------------------------------------------
-# Figure
-# ---------------------------------------------------------------
-handles, labels = axes[0].get_legend_handles_labels()
-fig.suptitle("Phase Portrait Comparison", fontsize=16, y=1.05)
-fig.legend(handles, labels, loc="upper center", ncol=3, bbox_to_anchor=(0.5, 0.96), fontsize=11)
-plt.tight_layout(rect=[0, 0, 1, 0.9])
-plt.savefig( "outputs_pure_hybrid/phase_portraits.png", dpi=300)
-print("Saved plot to outputs_pure_hybrid/phase_portraits.png")
 
 
-plt.figure(figsize=(8,5))
-
-plt.semilogy(eq_losses, linewidth=2, label="Equation Residual Loss")
-plt.semilogy(ham_losses, linewidth=2, label="Hamiltonian Loss")
-plt.semilogy(linear_momentum_losses, linewidth=2, label="Linear Momentum Loss")
-plt.semilogy(angular_momentum_losses, linewidth=2, label="Angular Momentum Loss")
-
-plt.xlabel("Epoch")
-plt.ylabel("Loss")
-plt.title("Test Loss Components")
-
-plt.legend(loc="best")
-plt.grid(True)
-plt.savefig("outputs_pure_hybrid/hamiltonian_pinn_training_loss.png", dpi=300)
-print("Saved plot to outputs_pure_hybrid/hamiltonian_pinn_training_loss.png")
-
-# ===============================================================
-# Trajectory Error
-# ===============================================================
-
-plt.figure(figsize=(8,5))
-
-plt.semilogy(t_grid, err_pinn, linewidth=2, label="PINN vs SciPy")
-plt.semilogy(t_grid, err_em, linewidth=2, label="EM vs SciPy")
-plt.xlabel("Time")
-plt.ylabel(r"$\|z_{\mathrm{method}}-z_{\mathrm{SciPy}}\|$")
-plt.title("Trajectory Error with Respect to the SciPy Reference")
-plt.grid(True)
-plt.legend(loc="upper left")
-plt.tight_layout()
-plt.savefig("outputs_pure_hybrid/trajectory_error.png", dpi=300)
-print("Saved plot to outputs_pure_hybrid/trajectory_error.png")
 
 
-# ===============================================================
-# Hamiltonian
-# ===============================================================
-
-plt.figure(figsize=(8,5))
-plt.plot(t_grid, H_pinn, linewidth=2, label="PINN")
-plt.plot(t_grid, H_scipy, "--", linewidth=2, label="SciPy")
-plt.plot(t_grid, H_em, ":", linewidth=2, label="González EM")
-plt.xlabel("Time")
-plt.ylabel(r"$H(t)$")
-plt.title("Hamiltonian")
-plt.grid(True)
-plt.legend()
-plt.tight_layout()
-plt.savefig("outputs_pure_hybrid/hamiltonian.png", dpi=300)
-
-# ===============================================================
-# Hamiltonian Error
-# ===============================================================
-
-plt.figure(figsize=(8,5))
-
-plt.semilogy(t_grid, H_err_pinn, linewidth=2, label="PINN")
-plt.semilogy(t_grid, H_err_scipy, linewidth=2, label="SciPy")
-plt.semilogy(t_grid, H_err_em, linewidth=2, label="González EM")
-plt.xlabel("Time")
-plt.ylabel(r"$|H(t)-H(0)|$")
-plt.title("Hamiltonian Conservation Error")
-plt.grid(True)
-plt.legend(loc="best")
-plt.tight_layout()
-plt.savefig("outputs_pure_hybrid/hamiltonian_error.png",dpi=300)
-print("Saved plot to outputs_pure_hybrid/hamiltonian_error.png")
 
 
-# ===============================================================
-# Linear Momentum
-# ===============================================================
 
-fig, axes = plt.subplots(1,2, figsize=(12,5))
 
-# Px
-axes[0].plot(t_grid, P_pinn[:,0], linewidth=2, label="PINN")
-axes[0].plot(t_grid, P_scipy[:,0], "--", linewidth=2, label="SciPy")
-axes[0].plot(t_grid, P_em[:,0], ":", linewidth=2, label="González EM")
 
-axes[0].set_title(r"$P_x$")
-axes[0].set_xlabel("Time")
-axes[0].set_ylabel(r"$P_x$")
-axes[0].grid(True)
 
-# Py
-axes[1].plot(t_grid, P_pinn[:,1], linewidth=2, label="PINN")
-axes[1].plot(t_grid, P_scipy[:,1], "--", linewidth=2, label="SciPy")
-axes[1].plot(t_grid, P_em[:,1], ":", linewidth=2, label="González EM")
 
-axes[1].set_title(r"$P_y$")
-axes[1].set_xlabel("Time")
-axes[1].set_ylabel(r"$P_y$")
-axes[1].grid(True)
 
-for ax in axes:
-    ax.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%.6f"))
 
-handles, labels = axes[0].get_legend_handles_labels()
-fig.legend(handles, labels, loc="upper center", ncol=3)
-plt.tight_layout(rect=[0, 0, 1, 0.92])
-plt.savefig("outputs_pure_hybrid/linear_momentum.png", dpi=300)
-print("Saved plot to outputs_pure_hybrid/linear_momentum.png")
 
-# ===============================================================
-# Linear Momentum Conservation Error
-# ===============================================================
 
-plt.figure(figsize=(8,5))
 
-plt.semilogy(t_grid, P_err_pinn, linewidth=2, label="PINN")
-plt.semilogy(t_grid, P_err_scipy, linewidth=2, label="SciPy")
-plt.semilogy(t_grid, P_err_em, linewidth=2, label="González EM")
-plt.xlabel("Time")
-plt.ylabel(r"$\|P(t)-P(0)\|$")
-plt.title("Linear Momentum Conservation Error")
-plt.grid(True)
-plt.legend(loc="best")
-plt.tight_layout()
-plt.savefig("outputs_pure_hybrid/linear_momentum_error.png", dpi=300)
-print("Saved plot to outputs_pure_hybrid/linear_momentum_error.png")
-
-# ===============================================================
-# Angular Momentum
-# ===============================================================
-
-plt.figure(figsize=(8,5))
-
-plt.plot(t_grid, L_pinn, linewidth=2, label="PINN")
-plt.plot(t_grid, L_scipy, "--", linewidth=2, label="SciPy")
-plt.plot(t_grid, L_em, ":", linewidth=2, label="González EM")
-plt.xlabel("Time")
-plt.ylabel("Angular Momentum")
-plt.title("Angular Momentum")
-plt.grid(True)
-plt.legend(loc="best")
-plt.tight_layout()
-plt.savefig("outputs_pure_hybrid/angular_momentum.png", dpi=300)
-print("Saved plot to outputs_pure_hybrid/angular_momentum.png")
-
-# ===============================================================
-# Angular Momentum Conservation Error
-# ===============================================================
-
-plt.figure(figsize=(8,5))
-
-plt.semilogy(t_grid, L_err_pinn, linewidth=2,  label="PINN")
-plt.semilogy(t_grid, L_err_scipy, linewidth=2, label="SciPy")
-plt.semilogy(t_grid, L_err_em, linewidth=2, label="González EM")
-plt.xlabel("Time")
-plt.ylabel(r"$|L(t)-L(0)|$")
-plt.title("Angular Momentum Conservation Error")
-plt.grid(True)
-plt.legend(loc="best")
-plt.tight_layout()
-plt.savefig("outputs_pure_hybrid/angular_momentum_error.png",dpi=300)
-print("Saved plot to outputs_pure_hybrid/angular_momentum_error.png")
