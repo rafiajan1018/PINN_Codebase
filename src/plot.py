@@ -93,17 +93,19 @@ def configure_axis(ax):
 
 
 def save_pickle(obj, filename):
+    """
+    Save any Python object using pickle.
+    """
+    with open(filename, "wb") as file:
 
-    with open(filename, "wb") as f:
-
-        pickle.dump(obj, f)
+        pickle.dump(obj, file)
 
 
 def save_data(data, filename):
-
-    with open(filename, "wb") as f:
-
-        pickle.dump(data, f)
+    """
+    Save the numerical data used to generate a figure.
+    """
+    save_pickle(data, filename)
 
 
 def save_figure(fig,
@@ -219,15 +221,23 @@ def plot_training_results(
         train_losses,
         test_losses,
         best_step,
-        eq_losses,
-        ham_losses,
-        linear_momentum_losses,
-        angular_momentum_losses,
+
+        train_eq_losses,
+        train_ham_losses,
+        train_mom_losses,
+        train_angular_losses,
+
+        test_eq_losses,
+        test_ham_losses,
+        test_mom_losses,
+        test_angular_losses,
+
         t_grid,
         z_pinn,
         output_dir,
+        k_value,
 ):
-
+    
     fig, axes = plt.subplots(1, 4, figsize=(20,5), gridspec_kw={'width_ratios': [1, 1, 1, 1]})
 
     # Share y-axis between Body 1 and Body 2 solution panels
@@ -236,24 +246,24 @@ def plot_training_results(
     # Training Loss Components
     # ============================================================
 
-    axes[0].semilogy(eq_losses,
+    axes[0].semilogy(train_eq_losses,
                      label="Hamiltonian Residual")
 
-    axes[0].semilogy(ham_losses, 
+    axes[0].semilogy(train_ham_losses, 
                      label="Hamiltonian")
 
-    axes[0].semilogy(linear_momentum_losses, 
+    axes[0].semilogy(train_mom_losses, 
                      label="Linear Momentum")
 
-    axes[0].semilogy(angular_momentum_losses, 
+    axes[0].semilogy(train_angular_losses, 
                      label="Angular Momentum")
 
     axes[0].set_xlabel("Epoch")
     axes[0].set_ylabel("Loss")
     axes[0].set_title("Training Loss Components")
     axes[0].grid(True)
-    axes[0].legend()
-
+    axes[0].legend(fontsize=8)
+    # axes[0].set_xticks([0, round(len(eq_losses), -3)])
     # ============================================================
     # Train/Test Loss
     # ============================================================
@@ -270,13 +280,12 @@ def plot_training_results(
         linestyle="--",
         label=f"Best @ {best_step}",
     )
-
+    axes[1].set_title("Training History")
     axes[1].set_xlabel("Epoch")
     axes[1].set_ylabel("Loss")
-    axes[1].set_title("Training History")
     axes[1].grid(True)
     axes[1].legend()
-
+    axes[1].set_xticks([0, round(len(train_losses), -3)])
     # ============================================================
     # PINN Solution -Body 1/ Body 2
     # ============================================================
@@ -292,10 +301,10 @@ def plot_training_results(
         z_pinn[:,4],
         label=r"$p_{1x}$"
     )
-
+    axes[2].set_title("PINN Solution - Body 1")
     axes[2].set_xlabel("Time")
     axes[2].set_ylabel("State")
-    axes[2].set_title("PINN Solution - Body 1")
+    
     axes[2].grid(True)
     axes[2].legend()
     
@@ -311,7 +320,7 @@ def plot_training_results(
     save_figure(
         fig,
         output_dir,
-        "training_results"
+        f"training_results_k_{k_value:.2f}",
     )
 
 #
@@ -330,6 +339,7 @@ def plot_conservation_errors(
         L_err_pinn,
         L_err_em,
         output_dir,
+        k_value,
 ):
 
     fig, axes = plt.subplots(1, 3, figsize=(18,5))
@@ -411,5 +421,5 @@ def plot_conservation_errors(
     save_figure(
         fig,
         output_dir,
-        "conservation_errors",
+         f"conservation_errors_k_{k_value:.2f}",
     )

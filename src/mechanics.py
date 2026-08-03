@@ -10,8 +10,6 @@ import torch
 # This preserves total momentum because the force is internal.
 # Spring constant
 
-import numpy as np
-import torch
 
 # ===============================================================
 # Hamiltonian (Torch)
@@ -19,7 +17,23 @@ import torch
 def hamiltonian_torch(state, k):
     """
     Hamiltonian for PyTorch tensors.
-    Used during PINN training.
+
+    Parameters
+    ----------
+    state : torch.Tensor
+        Shape (N,8)
+
+    k : float or torch.Tensor
+        Spring constant.
+        Can be
+            scalar
+        or
+            tensor of shape (N,) or (N,1)
+
+    Returns
+    -------
+    torch.Tensor
+        Hamiltonian of shape (N,)
     """
 
     q1 = state[:, :2]
@@ -27,15 +41,20 @@ def hamiltonian_torch(state, k):
     p1 = state[:, 4:6]
     p2 = state[:, 6:8]
 
-    kinetic = 0.5 * (p1.pow(2).sum(dim=1) + p2.pow(2).sum(dim=1))
-    potential = 0.5 * k * ((q1 - q2).pow(2).sum(dim=1))
+    kinetic = 0.5 * (
+        p1.pow(2).sum(dim=1)
+        + p2.pow(2).sum(dim=1)
+    )
+    if torch.is_tensor(k):
+        k = k.to(state.device).reshape(-1)
+    potential =(
+         0.5 * k * ((q1 - q2).pow(2).sum(dim=1))
+    )
 
     return kinetic + potential
 
 
-# ===============================================================
-# Hamiltonian (NumPy)
-# ===============================================================
+
 # ===============================================================
 # Hamiltonian (NumPy)
 # ===============================================================
@@ -55,11 +74,15 @@ def hamiltonian_numpy(z, k):
         + 0.5 * np.sum(p2**2, axis=1)
     )
 
+    if isinstance(k,np.ndarray):
+        k = k.reshape(-1)
+
     potential = (
         0.5 * k * np.sum((q1 - q2)**2, axis=1)
     )
 
     return kinetic + potential
+
 # ===============================================================
 # Linear Momentum (Torch)
 # ===============================================================
