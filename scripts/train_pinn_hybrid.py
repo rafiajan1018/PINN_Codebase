@@ -720,6 +720,18 @@ with torch.no_grad():
 output_dir = create_experiment_folder(EXPERIMENT)
 write_description(output_dir, EXPERIMENT)
 save_config(output_dir, EXPERIMENT)
+
+# ============================================================
+# Output subdirectories
+# ============================================================
+
+training_output_dir = output_dir / "training"
+prediction_output_dir = output_dir / "prediction"
+summary_output_dir = output_dir / "summary"
+
+training_output_dir.mkdir(parents=True, exist_ok=True)
+prediction_output_dir.mkdir(parents=True, exist_ok=True)
+summary_output_dir.mkdir(parents=True, exist_ok=True)
 # ===============================================================
 # BASELINE: one folder/plot PER ACTUAL k in K_train (no averaging,
 # no single fake "representative" k). For each k, evaluate the
@@ -763,7 +775,7 @@ for k_train_val in K_train:
 
         t_grid,
         z_pinn_k,
-        output_dir,
+        training_output_dir,
          k_train_val,
     )    
 
@@ -773,7 +785,7 @@ for k_train_val in K_train:
         np.abs(H_pinn_k - H_pinn_k[0]), np.abs(H_em_k - H_em_k[0]),
         np.linalg.norm(P_pinn_k - P_pinn_k[0], axis=1), np.linalg.norm(P_em_k - P_em_k[0], axis=1),
         np.abs(L_pinn_k - L_pinn_k[0]), np.abs(L_em_kt - L_em_kt[0]),
-        output_dir,
+        training_output_dir,
          k_train_val,
     )
     
@@ -997,15 +1009,6 @@ for k_test in K_test:
     L_err_pinn = np.abs(L_pinn - L_pinn[0])
     L_err_em = np.abs(L_em - L_em[0])
    
-
-
-    TEST_EXPERIMENT = dict(EXPERIMENT)
-    TEST_EXPERIMENT["name"] = f'{EXPERIMENT["name"]}_testk{int(k_test)}'
-    TEST_EXPERIMENT["k_test"] = k_test
-  
-    test_output_dir = create_experiment_folder(TEST_EXPERIMENT)
-    write_description(test_output_dir, TEST_EXPERIMENT)
-    save_config(test_output_dir, TEST_EXPERIMENT)
    
     
     # BOTH plots, every folder
@@ -1026,7 +1029,7 @@ for k_test in K_test:
 
         t_grid,
         z_pinn,
-        test_output_dir,
+        prediction_output_dir,
         k_test,
     )
     plot_conservation_errors(
@@ -1037,12 +1040,12 @@ for k_test in K_test:
         P_err_em,
         L_err_pinn,
         L_err_em,
-        test_output_dir,
+        prediction_output_dir,
         k_test,
     )
 
     append_experiment_log(
-        experiment=TEST_EXPERIMENT,
+        experiment=EXPERIMENT,
         rms_error=rms_error,
         max_error=max_error,
         h_error=ham_error,
@@ -1052,7 +1055,7 @@ for k_test in K_test:
         best_test_loss=best_test_loss_value,
         best_train_step=best_train_step_value,
         best_test_step=best_test_step_value,
-        folder_name=test_output_dir.name,
+        folder_name=output_dir.name,
     )
 
 # ===============================================================

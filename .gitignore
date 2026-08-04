@@ -14,6 +14,7 @@ env/
 # Experiment outputs
 outputs/
 results/
+results_archive/
 checkpoints/
 logs/
 
