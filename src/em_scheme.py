@@ -347,7 +347,7 @@ def energy_momentum_step(z_old, dt, k):
 # ===============================================================
 # Complete González Energy-Momentum Solver
 # ===============================================================
-def energy_momentum_solver(z0, t_grid, k):
+def energy_momentum_solver(z0, t_grid, k, substeps=15):
     """
     Compute the complete trajectory using the
     González Energy-Momentum method.
@@ -362,6 +362,9 @@ def energy_momentum_solver(z0, t_grid, k):
 
     k : float
         Spring stiffness
+
+    substeps : int, optional
+        Number of internal substeps (default: 15)
 
     Returns
     -------
@@ -384,20 +387,45 @@ def energy_momentum_solver(z0, t_grid, k):
     # ----------------------------------------------------------
     trajectory[0] = z0
 
+    
+    # ----------------------------------------------------------
+    # Working state, advanced at the finer internal resolution
+    # ----------------------------------------------------------
+    z_current = z0.copy()
+
     # ----------------------------------------------------------
     # Time stepping
     # ----------------------------------------------------------
     for n in range(Nt - 1):
 
-        dt = t_grid[n + 1] - t_grid[n]
+        # Output interval (unchanged spacing/meaning)
+        dt_out = t_grid[n + 1] - t_grid[n]
+        
+        # Finer internal step used for the actual integration
+        dt_internal = dt_out / substeps
 
-        trajectory[n + 1] = energy_momentum_step(
-            trajectory[n],
-            dt,
-            k
-        )
+        # Advance across this output interval using `substeps`
+        # internal EM steps, discarding intermediate sub-states
+        for _ in range(substeps):
+            z_current = energy_momentum_step(
+                z_current,
+                dt_internal,
+                k
+            )
+        # dt = t_grid[n + 1] - t_grid[n]
+        
+        # Record state only at the output point
+        trajectory[n + 1] = z_current
 
     return trajectory
+    
+        # trajectory[n + 1] = energy_momentum_step(
+        #     trajectory[n],
+        #     dt,
+        #     k
+        # )
+
+    # return trajectory
     
     # ===============================================================
 # Test the Hamiltonian
@@ -483,7 +511,8 @@ if __name__ == "__main__":
     trajectory = energy_momentum_solver(
         z,
         t_grid,
-        k
+        k,
+        substeps=15
     )
 
     print()

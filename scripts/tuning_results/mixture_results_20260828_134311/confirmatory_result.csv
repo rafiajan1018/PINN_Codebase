@@ -1,0 +1,2 @@
+lambda_eq,lambda_H,lambda_L,final_loss,eq_loss_raw,ham_loss_raw,ang_loss_raw,combined_score,predicted_combined_score,epochs_used
+0.5,0.45,0.05,0.7489659321397482,1.255576707395822,0.2682634792387007,0.009180255688437545,3.12983512493195,3.12983512493195,300
