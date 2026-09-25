@@ -39,13 +39,13 @@ torch.set_default_dtype(torch.float64)
 
 # Training
 num_epochs = 7000
-learning_rate = 2.5e-4
+learning_rate = 1.2123106012995187e-3
 
-grad_clip_max_norm = 1.0
+grad_clip_max_norm = 0.2083207352372745
 # L-BFGS refinement (stage 2, starts from the best Adam checkpoint)
-lbfgs_steps = 15
-lbfgs_max_iter = 150
-lbfgs_history_size = 20
+lbfgs_steps = 51
+lbfgs_max_iter = 300
+lbfgs_history_size = 62
 # Loss weights
 lambda_eq = 0.4348
 lambda_H = 0.3043
@@ -67,14 +67,14 @@ lambda_L = 0.2609
 t_end = 10.0            # final, full target domain
 # t_end_start = 2.0        # training window width at epoch 0
 # curriculum_epochs = 12000  # epoch at which window reaches t_end (then held fixed)
-num_train_points = 1000  # collocation points (resampled uniformly at random each epoch)
+num_train_points = 2000  # collocation points (resampled uniformly at random each epoch)
 num_eval_points = 500
 
 # ===============================================================
 # Parameter Space
 # ===============================================================
 
-K_ALL = np.linspace(1.0, 10.0, 100)
+
 
 TRAIN_RATIO = 0.70
 # TEST_RATION = 0.30
@@ -86,7 +86,7 @@ if USE_FIXED_SEED:
     rng = np.random.default_rng(RANDOM_SEED)
 else:
    rng = np.random.default_rng()
-
+K_ALL = np.sort(rng.uniform(1.0, 10.0,500))
 # Random permutation (does NOT modify K_ALL)
 perm = rng.permutation(len(K_ALL))
 
@@ -97,6 +97,8 @@ K_test =  np.sort(K_ALL[perm[n_train:]])
 
 print("Training spring constants :", K_train)
 print("Testing spring constants  :", K_test)
+print("Last training spring constants :", K_train[-1])
+print("Last testing spring constants  :", K_test[-1])
 
 
 
