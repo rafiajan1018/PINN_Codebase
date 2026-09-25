@@ -53,10 +53,10 @@ lambda_eq = 0.3938003242
 lambda_H =  0.1108318205
 lambda_L =  0.4953678553
 
-# Network architecture (Optuna trial #58: gelu, 256-wide, 3 hidden layers)
+# Network architecture (Optuna trial #58: gelu, 256-wide, 4 hidden layers)
 activation = "gelu"
 hidden_dim = 256
-n_hidden_layers = 3
+n_hidden_layers = 4
 omega_0 = 30.0  # only used when activation == "sine"
 
 
@@ -82,10 +82,10 @@ num_eval_points = 500
 # Parameter Space
 # ===============================================================
 
-K_ALL = np.linspace(1.0, 10.0, 100)
+
 
 TRAIN_RATIO = 0.70
-TEST_RATION = 0.30
+TEST_RATIO= 0.30
 
 USE_FIXED_SEED = True
 RANDOM_SEED = 42
@@ -94,6 +94,8 @@ if USE_FIXED_SEED:
     rng = np.random.default_rng(RANDOM_SEED)
 else:
    rng = np.random.default_rng()
+
+K_ALL = np.sort(rng.uniform(1.0, 10.0, size=500))   
 
 #K_ALL (100 points, 1 to 10) + random disjoint 70/30 split, in one line
 # K_train, K_test = np.split(rng.permutation(np.linspace(1.0, 10.0, 500)), [70])
@@ -109,7 +111,7 @@ print(f"Total stored k values (train + test): {len(K_ALL)}")
 print("Training spring constants :", K_train)
 print("Testing spring constants  :", K_test)
 print("Last K_test value:", K_test[-1])
-
+print("Last K_train value:", K_train[-1])
 
 
 
@@ -167,7 +169,7 @@ class PINN(nn.Module):
         else:
             raise ValueError(f"Unknown activation: {activation}")
 
-        layers = [nn.Linear(2, hidden_dim), make_act()]
+        layers = [nn.Linear(4, hidden_dim), make_act()]
         for _ in range(n_hidden_layers - 1):
             layers += [nn.Linear(hidden_dim, hidden_dim), make_act()]
         layers.append(nn.Linear(hidden_dim, 6))  # q1(2), q2(2), p1(2) -- p2 is derived, not learned
@@ -200,8 +202,11 @@ class PINN(nn.Module):
         if not torch.is_tensor(k):
            k = torch.full_like(t, float(k))
         k = k.reshape(-1, 1)
-
-        network_input = torch.cat([t, k], dim=1)
+         # True relative-mode angular frequency for this linear system: sqrt(2k)
+        phase = t * torch.sqrt(2.0 * k)
+        sin_phase = torch.sin(phase)
+        cos_phase = torch.cos(phase)
+        network_input = torch.cat([t, k, sin_phase, cos_phase], dim=1)
         raw = self.net(network_input)                              # (N, 6): q1, q2, p1 corrections
 
         state6 = self.init_state[:, :6] + f_t * raw     # q1, q2, p1 satisfy IC as before
@@ -398,10 +403,10 @@ def evaluate_test():
         test_mom_loss = ((linear_momentum_torch(state) - P0) ** 2).mean()
         test_angular_loss = ((angular_momentum_torch(state) - L0) ** 2).mean()
 
-        eq_values.append(test_eq_loss)
-        ham_values.append(test_ham_loss)
-        mom_values.append(test_mom_loss)
-        angular_values.append(test_angular_loss)
+        eq_values.append(test_eq_loss.detach())
+        ham_values.append(test_ham_loss.detach())
+        mom_values.append(test_mom_loss.detach())
+        angular_values.append(test_angular_loss.detach())
     # -----------------------------------------------------------
     # Average over ALL unseen k values
     # -----------------------------------------------------------
@@ -1105,7 +1110,7 @@ for step in range(num_epochs):
         best_adam_train_step = step
 
 
-    if step % 100 == 0:
+    if step % 2000 == 0:
         print(
             f"step {step:4d} | train={train_loss.item():.4e} | test={test_loss.item():.4e} "
             
@@ -1417,351 +1422,12 @@ save_config(output_dir, EXPERIMENT)
 # Output subdirectories
 # ============================================================
 
-# ============================================================
-# Note: per-experiment subfolders (figures/, figures_pickle/, data/)
-# are created automatically by save_figure() in plot.py.
-# ============================================================
-# ===============================================================
-# Hamiltonian conservation error vs epoch
-#
-# ONE train curve:
-#     averaged over ALL K_train values
-#
-# ONE test curve:
-#     averaged over ALL K_test values
-# ===============================================================
- 
-# ===============================================================
-# Hamiltonian conservation error vs epoch
-#
-# ONE train curve:
-#     averaged over ALL K_train values
-#
-# ONE test curve:
-#     averaged over ALL K_test values
-# ===============================================================
- 
-# plot_hamiltonian_conservation_vs_epoch(
-#     train_ham_conservation_errors,
-#     test_ham_conservation_errors,
-#     output_dir,
-# )
 
 
 
-# ===============================================================
-# CONSOLIDATED K-DOMAIN EVALUATION
-#
-# Treat k in the same way as t:
-#   - all training k values are evaluated together
-#   - all testing k values are evaluated together
-#   - no separate plot is generated for individual k values
-#
-# For each k, the PINN and EM trajectories are evaluated over
-# the complete time grid.
-#
-# The errors are then averaged over the complete k-set, producing
-# ONE curve as a function of time.
-# ===============================================================
 
-# def evaluate_k_group(k_values):
 
-#     k_values = np.asarray(k_values, dtype=np.float64)
 
-#     num_k = len(k_values)
-#     num_t = len(t_grid)
-
-#     # -----------------------------------------------------------
-#     # Construct the complete (t,k) evaluation grid
-#     #
-#     # Every k is evaluated at every t.
-#     # -----------------------------------------------------------
-
-#     t_group = np.tile(
-#         t_grid,
-#         num_k
-#     ).reshape(-1, 1)
-
-#     k_group = np.repeat(
-#         k_values,
-#         num_t
-#     ).reshape(-1, 1)
-
-#     t_group = torch.tensor(
-#         t_group,
-#         dtype=torch.float64,
-#         device=device
-#     )
-
-#     k_group = torch.tensor(
-#         k_group,
-#         dtype=torch.float64,
-#         device=device
-#     )
-
-#     # -----------------------------------------------------------
-#     # PINN prediction for ALL (t,k) pairs simultaneously
-#     # -----------------------------------------------------------
-
-#     with torch.no_grad():
-
-#         z_pinn_all = model(
-#             t_group,
-#             k_group
-#         ).cpu().numpy()
-
-#     # -----------------------------------------------------------
-#     # Reshape:
-#     #
-#     #     [number of k, number of t, state dimension]
-#     #
-#     # This is the important part:
-#     # the first dimension is k
-#     # the second dimension is t.
-#     # -----------------------------------------------------------
-
-#     z_pinn_all = z_pinn_all.reshape(
-#         num_k,
-#         num_t,
-#         -1
-#     )
-
-#     # -----------------------------------------------------------
-#     # Storage for EM reference trajectories
-#     # -----------------------------------------------------------
-
-#     z_em_all = np.empty_like(z_pinn_all)
-
-#     for i, k_val in enumerate(k_values):
-
-#         z_em_all[i] = energy_momentum_solver(
-#             y0,
-#             t_grid,
-#             float(k_val)
-#         )
-
-#     # ===========================================================
-#     # Hamiltonian
-#     # ===========================================================
-
-#     H_pinn_all = np.empty(
-#         (num_k, num_t)
-#     )
-
-#     H_em_all = np.empty(
-#         (num_k, num_t)
-#     )
-
-#     for i, k_val in enumerate(k_values):
-
-#         H_pinn_all[i] = hamiltonian_numpy(
-#             z_pinn_all[i],
-#             float(k_val)
-#         )
-
-#         H_em_all[i] = hamiltonian_numpy(
-#             z_em_all[i],
-#             float(k_val)
-#         )
-
-#     # ===========================================================
-#     # Linear momentum
-#     # ===========================================================
-
-#     P_pinn_all = np.array([
-#         linear_momentum_numpy(z)
-#         for z in z_pinn_all
-#     ])
-
-#     P_em_all = np.array([
-#         linear_momentum_numpy(z)
-#         for z in z_em_all
-#     ])
-
-#     # ===========================================================
-#     # Angular momentum
-#     # ===========================================================
-
-#     L_pinn_all = np.array([
-#         angular_momentum_numpy(z)
-#         for z in z_pinn_all
-#     ])
-
-#     L_em_all = np.array([
-#         angular_momentum_numpy(z)
-#         for z in z_em_all
-#     ])
-
-#     # ===========================================================
-#     # Conservation errors
-#     #
-#     # Shape before averaging:
-#     #
-#     #     [number of k, number of t]
-#     #
-#     # Then average over k.
-#     #
-#     # Result:
-#     #
-#     #     [number of t]
-#     #
-#     # Therefore ONE curve versus time.
-#     # ===========================================================
-
-#     H_err_pinn_all = np.abs(
-#         H_pinn_all - H_pinn_all[:, [0]]
-#     )
-
-#     H_err_em_all = np.abs(
-#         H_em_all - H_em_all[:, [0]]
-#     )
-
-#     P_err_pinn_all = np.linalg.norm(
-#         P_pinn_all - P_pinn_all[:, [0], :],
-#         axis=2
-#     )
-
-#     P_err_em_all = np.linalg.norm(
-#         P_em_all - P_em_all[:, [0], :],
-#         axis=2
-#     )
-
-#     L_err_pinn_all = np.abs(
-#         L_pinn_all - L_pinn_all[:, [0]]
-#     )
-
-#     L_err_em_all = np.abs(
-#         L_em_all - L_em_all[:, [0]]
-#     )
-
-#     # -----------------------------------------------------------
-#     # Average over ALL k values
-#     #
-#     # This gives one curve over time.
-#     # -----------------------------------------------------------
-
-#     H_err_pinn = np.mean(
-#         H_err_pinn_all,
-#         axis=0
-#     )
-
-#     H_err_em = np.mean(
-#         H_err_em_all,
-#         axis=0
-#     )
-
-#     P_err_pinn = np.mean(
-#         P_err_pinn_all,
-#         axis=0
-#     )
-
-#     P_err_em = np.mean(
-#         P_err_em_all,
-#         axis=0
-#     )
-
-#     L_err_pinn = np.mean(
-#         L_err_pinn_all,
-#         axis=0
-#     )
-
-#     L_err_em = np.mean(
-#         L_err_em_all,
-#         axis=0
-#     )
-
-#     # ===========================================================
-#     # Trajectory error (exact - prediction)
-#     # ===========================================================
-
-#     traj_err_all = np.linalg.norm(
-#         z_em_all - z_pinn_all,
-#         axis=2
-#     )
-
-#     traj_rms_all = np.sqrt(
-#         np.mean(
-#             traj_err_all ** 2,
-#             axis=1
-#         )
-#     )
-
-#     traj_max_all = np.max(
-#         traj_err_all,
-#         axis=1
-#     )
-    
-    
-#     # ===========================================================
-#     # Solution residual: ||z_em(t,k) - z_pinn(t,k)||
-#     #
-
-#     sol_residual = np.mean(
-#         traj_err_all,
-#         axis=0
-#     )
-#     # ===========================================================
-#     # Per-k scalar summaries (one value per k) — used by the
-#     # train-vs-test boxplot, which needs a distribution ACROSS k,
-#     # not a curve vs time.
-#     # ===========================================================
- 
-#     # per_k_rms = traj_rms_all
-#     # per_k_max = traj_max_all
-#     # per_k_herr = np.max(H_err_pinn_all, axis=1)
-#     # per_k_lerr = np.max(L_err_pinn_all, axis=1)
- 
-#     # per_k_hres = []
-#     # per_k_eval_loss = []
- 
-#     for k_val in k_values:
-#         k_tensor = torch.full(
-#             (num_eval_points, 1), float(k_val), dtype=torch.float64, device=device
-#         )
-#         (
-#             eval_loss_k,
-#             eq_loss_k,
-#             ham_loss_k,
-#             mom_loss_k,
-#             ang_loss_k,
-#         ) = evaluate_prediction_metrics(k_tensor)
- 
-#     #     per_k_hres.append(eq_loss_k)
-#     #     per_k_eval_loss.append(eval_loss_k)
- 
-#     # per_k_hres = np.array(per_k_hres)
-#     # per_k_eval_loss = np.array(per_k_eval_loss)
-  
-#     # ===========================================================
-#     # Return ONLY consolidated results
-#     # ===========================================================
-
-#     return {
-#         "H_err_pinn": H_err_pinn,
-#         "H_err_em": H_err_em,
-
-#         "P_err_pinn": P_err_pinn,
-#         "P_err_em": P_err_em,
-
-#         "L_err_pinn": L_err_pinn,
-#         "L_err_em": L_err_em,
-
-#         "sol_residual": sol_residual,
-        
-#         "traj_rms": np.mean(traj_rms_all),
-#         "traj_max": np.max(traj_max_all),
-
-        
-#         # "per_k_rms": per_k_rms,
-#         # "per_k_max": per_k_max,
-#         # "per_k_herr": per_k_herr,
-#         # "per_k_lerr": per_k_lerr,
-#         # "per_k_hres": per_k_hres,
-#         # "per_k_eval_loss": per_k_eval_loss,
-  
-#         "z_pinn": z_pinn_all,
-#         "z_em": z_em_all,
-#     }
 
 
 # ===============================================================
@@ -1790,11 +1456,12 @@ print(f"Number of time points    : {len(t_grid)}")
 #
 # Linear momentum is NOT plotted because it is a hard constraint.
 # ===============================================================
-plot_last_test_k_diagnostics(
-    t_grid,
-    test_sweep,
-     K_test,
-    output_dir,
+plot_k_diagnostics(
+     t_grid=t_grid,
+    train_sweep=train_sweep,
+    test_sweep=test_sweep,
+    k_values=K_train,
+    output_dir=output_dir,
 )
 
  

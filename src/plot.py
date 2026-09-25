@@ -39,6 +39,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from matplotlib.gridspec import GridSpec
+from matplotlib.ticker import FuncFormatter
+from matplotlib.ticker import LogLocator
 from src.mechanics import (
 hamiltonian_numpy, angular_momentum_numpy, linear_momentum_numpy
 )
@@ -63,6 +65,13 @@ plt.rcParams.update({
     "savefig.dpi":300,
      
     "lines.linewidth": 1.5, 
+
+    "font.family": "serif",     # switch to "sans-serif" if your venue requires it
+
+    "pdf.fonttype": 42,         # embed real fonts in PDF, not outlined paths
+    "ps.fonttype": 42,
+
+    "axes.linewidth": 1.0,
 })
 
 
@@ -129,7 +138,7 @@ def save_figure(fig,
 
     fig.savefig(
         figures_dir/f"{figure_name}.png",
-        dpi=300,
+        dpi=plt.rcParams["savefig.dpi"],
         bbox_inches="tight"
     )
 
@@ -236,7 +245,14 @@ def _approx_mode(arr, bins=50):
     i = hist.argmax()
     return 0.5 * (edges[i] + edges[i + 1])
  
- 
+def _sci_notation(y, pos=None):
+    """Always format a tick as mantissa x 10^exponent, in the same
+    style no matter what range the axis spans."""
+    if y == 0:
+        return "0"
+    exponent = int(np.floor(np.log10(abs(y))))
+    mantissa = y / (10 ** exponent)
+    return rf"${mantissa:.1f}\times10^{{{exponent}}}$"
 
  
  
@@ -294,7 +310,7 @@ def plot_training_loss_accuracy(
         train_losses,
         color=TRAIN_COLOR,
         linewidth=2,
-        label=r"$K_{\mathrm{train}}$ (70%)",
+        label=r"$K_{\mathrm{train}}$",
     )
 
     axes[0].semilogy(
@@ -303,7 +319,7 @@ def plot_training_loss_accuracy(
         color=TEST_COLOR,
         linewidth=2,
         linestyle="--",
-        label=r"$K_{\mathrm{test}}$ (30%)",
+        label=r"$K_{\mathrm{test}}$",
     )
 
     axes[0].set_xlabel("Epoch")
@@ -332,7 +348,7 @@ def plot_training_loss_accuracy(
         train_accuracies,
         color=TRAIN_COLOR,
         linewidth=2,
-        label=r"$K_{\mathrm{train}}$ (70%)",
+        label=r"$K_{\mathrm{train}}$",
     )
 
     axes[1].plot(
@@ -341,7 +357,7 @@ def plot_training_loss_accuracy(
         color=TEST_COLOR,
         linewidth=2,
         linestyle="--",
-        label=r"$K_{\mathrm{test}}$ (30%)",
+        label=r"$K_{\mathrm{test}}$",
     )
 
     axes[1].set_xlabel("Epoch")
@@ -413,21 +429,22 @@ def plot_training_loss_accuracy(
 # spread on the held-out test set, as a single statistical
 # summary rather than a per-k line.
 # ============================================================
-def plot_last_test_k_diagnostics(
+def plot_k_diagnostics(
         t_grid,
+        train_sweep,
         test_sweep,
         k_values,
         output_dir,
 ):
 
     # --------------------------------------------------------
-    # Last unseen test k
+    #  Last seen train k — used for the time-series panels
     # --------------------------------------------------------
 
     k_val = float(k_values[-1])
 
-    z_pinn = test_sweep["z_pinn"][-1]
-    z_em   = test_sweep["z_em"][-1]
+    z_pinn = train_sweep["z_pinn"][-1]
+    z_em   = train_sweep["z_em"][-1]
 
     # --------------------------------------------------------
     # Solution residual
@@ -512,9 +529,9 @@ def plot_last_test_k_diagnostics(
     fig, axes = plt.subplots(
         3,
         2,
-        figsize=(11.0, 9.5),
+        figsize=(13.5, 10.5),
         sharex="col",
-        sharey="row",
+        sharey=False,
         gridspec_kw={"width_ratios": [1, 1]},
     )
 
@@ -529,9 +546,9 @@ def plot_last_test_k_diagnostics(
         linewidth=2,
     )
 
-    axes[0,0].set_ylabel(
-        r"$\|\mathbf{z}_{\mathrm{PINN}}-\mathbf{z}_{\mathrm{EM}}\|_2$"
-    )
+    # axes[0,0].set_ylabel(
+        # r"$\|\mathbf{z}_{\mathrm{PINN}}-\mathbf{z}_{\mathrm{EM}}\|_2$"
+    # )
 
     axes[0, 0].set_title(
         "(a) Solution Residual",
@@ -571,16 +588,21 @@ def plot_last_test_k_diagnostics(
     )
  
     axes[0, 0].set_yscale("log")
-    axes[0, 1].set_yscale("log")
-    axes[0, 1].yaxis.tick_right()
+    axes[0, 0].yaxis.set_minor_locator(
+    LogLocator(base=10, subs=np.arange(2, 10))
+)
+    axes[0, 1].set_yscale("linear")
+    axes[0, 1].yaxis.set_major_formatter(FuncFormatter(_sci_notation))
+    # axes[0, 1].yaxis.tick_right()
     axes[0, 1].tick_params(
         axis="y",
         which="both",
-        right=True,
-        labelright=True,
-        labelleft=False,
+        left=True,
+        right=False,
+        labelright=False,
+        labelleft=True,
     )
- 
+    axes[0, 1].margins(y=0.08)
     residual_stats = {
         "mean": residual_mean,
         "median": residual_median,
@@ -588,7 +610,7 @@ def plot_last_test_k_diagnostics(
         "std": residual_std,
     }
  
-    axes[0, 1].set_title("(a')"
+    axes[0, 1].set_title("(a')" , pad=4
     )
 
     axes[0, 1].grid(
@@ -621,9 +643,9 @@ def plot_last_test_k_diagnostics(
     #     label="González EM",
     # )
 
-    axes[1,0].set_ylabel(
-        r"$|H(t)-H(0)|$"
-    )
+    # axes[1,0].set_ylabel(
+    #     r"$|H(t)-H(0)|$"
+    # )
 
     axes[1,0].set_title(
         "(b) Hamiltonian Conservation Error",
@@ -669,15 +691,22 @@ def plot_last_test_k_diagnostics(
     )
  
     axes[1, 0].set_yscale("log")
-    axes[1, 1].set_yscale("log")
-    axes[1, 1].yaxis.tick_right()
+    axes[1, 0].yaxis.set_minor_locator(
+    LogLocator(base=10, subs=np.arange(2, 10))
+)
+    axes[1, 1].set_yscale("linear")
+    axes[1, 1].yaxis.set_major_formatter(FuncFormatter(_sci_notation))
     axes[1, 1].tick_params(
         axis="y",
         which="both",
-        right=True,
-        labelright=True,
-        labelleft=False,
+        left=True,
+        right=False,
+        labelright=False,
+        labelleft=True,
+        labelsize=10,
+        pad=2,
     )
+    axes[1, 1].margins(y=0.08)
     H_err_stats = {
         "mean": H_err_mean,
         "median": H_err_median,
@@ -686,7 +715,7 @@ def plot_last_test_k_diagnostics(
     }
  
     axes[1, 1].set_title(
-        "(b')"
+        "(b')", pad=12
     )
 
     axes[1, 1].grid(
@@ -722,9 +751,9 @@ def plot_last_test_k_diagnostics(
         r"Time"
     )
 
-    axes[2,0].set_ylabel(
-        r"$|L(t)-L(0)|$"
-    )
+    # axes[2,0].set_ylabel(
+    #     r"$|L(t)-L(0)|$"
+    # )
 
     axes[2,0].set_title(
         "(c) Angular Momentum Conservation Error",
@@ -771,15 +800,22 @@ def plot_last_test_k_diagnostics(
     )
 
     axes[2, 0].set_yscale("log")
-    axes[2, 1].set_yscale("log")
-    axes[2, 1].yaxis.tick_right()
+    axes[2, 0].yaxis.set_minor_locator(
+        LogLocator(base=10, subs=np.arange(2, 10))
+    )
+    axes[2, 1].set_yscale("linear")
+    axes[2, 1].yaxis.set_major_formatter(FuncFormatter(_sci_notation))
     axes[2, 1].tick_params(
         axis="y",
         which="both",
-        right=True,
-        labelright=True,
-        labelleft=False,
+        left=True,
+        right=False,
+        labelright=False,
+        labelleft=True,
+        labelsize=10,
+        pad=2,
     )
+    axes[2, 1].margins(y=0.08)
     L_err_stats = {
         "mean": L_err_mean,
         "median": L_err_median,
@@ -789,7 +825,7 @@ def plot_last_test_k_diagnostics(
  
  
     axes[2, 1].set_title(
-        "(c')"
+        "(c')", pad=12
         
     )
  
@@ -805,42 +841,48 @@ def plot_last_test_k_diagnostics(
     # Overall title
     # ========================================================
 
-    fig.suptitle(
-        rf"Diagnostics at $k={k_val:.4f}$ ",
+    # fig.suptitle(
+    #     rf"Diagnostics at $k={k_val:.4f}$ ",
         
-        fontsize=14,
-    )
+    #     fontsize=14,
+    # )
 
     
     # Single shared legend for the whole figure (replaces the per-panel
     # "PINN" legends): one entry for the PINN time-series color, one for
     # the PINN-Test boxplot color.
 
-    legend_elements = [ Line2D([0], [0], color=PINN_COLOR, lw=2, label="PINN"),
-        Line2D([0], [0], color=TEST_COLOR, lw=2, label="PINN TEST"),
-        ]
-    fig.legend(
-        handles=legend_elements,
-        loc="upper left",
-        bbox_to_anchor=(0.01, 0.995),
-        fontsize=10,
-        frameon=True,
-        ncol=2,
+    # legend_elements = [ Line2D([0], [0], color=PINN_COLOR, lw=2, label="PINN TRAIN"),
+    #     Line2D([0], [0], color=TEST_COLOR, lw=2, label="PINN TEST"),
+    #     ]
+    # fig.legend(
+    #     handles=legend_elements,
+    #     loc="upper right",
+    #     bbox_to_anchor=(0.01, 0.995),
+    #     fontsize=10,
+    #     frameon=True,
+    #     ncol=2,
+    # )
+    fig.subplots_adjust(
+        left=0.06,
+        right=0.97,
+        top=0.90,
+        bottom=0.07,
+        wspace=0.4,
+        hspace=0.5,
     )
-    fig.tight_layout(
-        rect=[0, 0, 1, 0.96]
-    )
+    
 
     # Shared header for the boxplot column (replaces the per-panel titles)
-    box_col_x = (axes[0, 1].get_position().x0 + axes[0, 1].get_position().x1) / 2
-    fig.text(
-        box_col_x,
-        0.925,
-        "PINN Generalization",
-        ha="center",
-        va="bottom",
-        fontsize=12,
-    )
+    # box_col_x = (axes[0, 1].get_position().x0 + axes[0, 1].get_position().x1) / 2
+    # fig.text(
+    #     box_col_x,
+    #     0.945,
+    #     "PINN Generalization",
+    #     ha="center",
+    #     va="bottom",
+    #     fontsize=12,
+    # )
     save_figure(
         fig,
         output_dir,
@@ -883,7 +925,7 @@ def plot_last_test_k_diagnostics(
  
     ax_em.semilogy(
         t_grid,
-        H_err_em,
+        H_err_plot,
         color=EM_COLOR,
         linestyle="-",
         linewidth=2,
@@ -892,10 +934,10 @@ def plot_last_test_k_diagnostics(
  
     ax_em.semilogy(
         t_grid,
-        L_err_em,
+        L_err_plot,
         color=EM_COLOR,
         linestyle="-",
-        linewidth=1.2,
+        linewidth=2,
         marker="*",
         markersize=4,
         markevery=1,
@@ -908,16 +950,16 @@ def plot_last_test_k_diagnostics(
     P_err_plot,
     color=EM_COLOR,
     linestyle="--",
-    linewidth=1.2,
+    linewidth=2,
     label="Linear Momentum",
     )
     ax_em.set_xlabel(r"Time")
     ax_em.set_ylabel(r"Conservation Error")
  
-    ax_em.set_title(
-        f"González EM Conservation Errors ($k={k_val:.4f}$)",
-        pad=10,
-    )
+    # ax_em.set_title(
+    #     f"González EM Conservation Errors ($k={k_val:.4f}$)",
+    #     pad=10,
+    # )
  
     ax_em.grid(
         True,
@@ -945,3 +987,112 @@ def plot_last_test_k_diagnostics(
             "L_err_em": L_err_em,
         },
     )
+ 
+# ============================================================
+# Optuna optimization history (objective vs trial)
+# ============================================================
+ 
+def plot_optuna_history(
+        study,
+        output_dir,
+        direction="minimize",
+        show_pruned=False,
+):
+    """
+    Publication-style objective-vs-trial plot for an Optuna study.
+ 
+    Parameters
+    ----------
+    study : optuna.Study
+        The Optuna study to plot (e.g. from optuna.load_study(...)).
+    output_dir : Path
+        Passed straight to save_figure; same folder used for the
+        rest of the experiment's figures.
+    direction : {"minimize", "maximize"}
+        Controls whether the running-best curve is a cumulative
+        min or max.
+    show_pruned : bool
+        If True, pruned trials are overlaid as separate markers.
+    """
+ 
+    df = study.trials_dataframe()
+ 
+    completed = df[df["state"] == "COMPLETE"].sort_values("number")
+    pruned = df[df["state"] == "PRUNED"].sort_values("number")
+ 
+    trial_nums = completed["number"].to_numpy()
+    values = completed["value"].to_numpy()
+ 
+    if direction == "minimize":
+        running_best = np.minimum.accumulate(values)
+    else:
+        running_best = np.maximum.accumulate(values)
+ 
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+ 
+    ax.scatter(
+        trial_nums,
+        values,
+        s=22,
+        facecolors="none",
+        edgecolors=PINN_COLOR,
+        linewidths=2,
+        alpha=0.85,
+        label="Completed trial",
+    )
+ 
+    if show_pruned and not pruned.empty:
+        ax.scatter(
+            pruned["number"],
+            pruned["value"],
+            s=22,
+            marker="x",
+            color=EM_COLOR,
+            alpha=0.85,
+            label="Pruned trial",
+        )
+ 
+    ax.plot(
+        trial_nums,
+        running_best,
+        color=TEST_COLOR,
+        linewidth=2,
+        label="Best value",
+    )
+ 
+    ax.set_yscale("log")
+    ax.set_xlabel("Trial number")
+    ax.set_ylabel("Objective value")
+    ax.set_title("Optuna Optimization History")
+ 
+    configure_axis(ax)
+ 
+    ax.grid(
+        True,
+        which="both",
+        linestyle="--",
+        linewidth=2,
+        alpha=0.85,
+    )
+ 
+    ax.legend(
+        fontsize=9,
+        frameon=True,
+    )
+ 
+    fig.tight_layout()
+ 
+    save_figure(
+        fig,
+        output_dir,
+        "optuna_history",
+        figure_data={
+            "trial_number": trial_nums,
+            "objective_value": values,
+            "running_best": running_best,
+            "pruned_trial_number": pruned["number"].to_numpy(),
+            "pruned_value": pruned["value"].to_numpy(),
+        },
+    )
+ 
+    return fig    

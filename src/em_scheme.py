@@ -430,95 +430,95 @@ def energy_momentum_solver(z0, t_grid, k, substeps=15):
     # ===============================================================
 # Test the Hamiltonian
 # ===============================================================
-if __name__ == "__main__":
+# if __name__ == "__main__":
 
-    k = 1.0
+#     k = 1.0
 
-    z = np.array([
-        0.6,
-        -0.2,
-        -0.4,
-        0.1,
-        0.3,
-        0.2,
-        -0.1,
-        0.4
-    ])
+#     z = np.array([
+#         0.6,
+#         -0.2,
+#         -0.4,
+#         0.1,
+#         0.3,
+#         0.2,
+#         -0.1,
+#         0.4
+#     ])
 
-    H = hamiltonian_np(z, k)
-    gradH = grad_H_np(z, k)
-    rhs = rhs_from_gradient(z, k)
+#     H = hamiltonian_np(z, k)
+#     gradH = grad_H_np(z, k)
+#     rhs = rhs_from_gradient(z, k)
 
-    print()
-    print("Hamiltonian vector field:")
-    print(rhs)
-    print("Hamiltonian =", H)
-    print()
-    print("Gradient =")
-    print(gradH)
-    # ----------------------------------------------------------
-    # Test discrete gradient
-    # ----------------------------------------------------------
+#     print()
+#     print("Hamiltonian vector field:")
+#     print(rhs)
+#     print("Hamiltonian =", H)
+#     print()
+#     print("Gradient =")
+#     print(gradH)
+#     # ----------------------------------------------------------
+#     # Test discrete gradient
+#     # ----------------------------------------------------------
 
-    z_new = z + 0.01 * rhs
+#     z_new = z + 0.01 * rhs
 
-    grad_bar = discrete_gradient(z, z_new, k)
+#     grad_bar = discrete_gradient(z, z_new, k)
 
-    print()
-    print("Discrete Gradient =")
-    print(grad_bar)
+#     print()
+#     print("Discrete Gradient =")
+#     print(grad_bar)
 
-    # ----------------------------------------------------------
-    # Test residual
-    # ----------------------------------------------------------
+#     # ----------------------------------------------------------
+#     # Test residual
+#     # ----------------------------------------------------------
 
-    dt = 0.01
+#     dt = 0.01
 
-    F = residual(z_new, z, dt, k)
+#     F = residual(z_new, z, dt, k)
 
-    print()
-    print("Residual =")
-    print(F)
-    # ----------------------------------------------------------
-    # Test one Energy-Momentum step
-    # ----------------------------------------------------------
+#     print()
+#     print("Residual =")
+#     print(F)
+#     # ----------------------------------------------------------
+#     # Test one Energy-Momentum step
+#     # ----------------------------------------------------------
 
-    z_em = energy_momentum_step(z, dt, k)
+#     z_em = energy_momentum_step(z, dt, k)
 
-    print()
-    print("Energy-Momentum Step =")
-    print(z_em)
+#     print()
+#     print("Energy-Momentum Step =")
+#     print(z_em)
 
-    F_em = residual(z_em, z, dt, k)
+#     F_em = residual(z_em, z, dt, k)
 
-    print()
-    print("Residual after fsolve =")
-    print(F_em)
+#     print()
+#     print("Residual after fsolve =")
+#     print(F_em)
 
-    H_old = hamiltonian_np(z, k)
-    H_new = hamiltonian_np(z_em, k)
+#     H_old = hamiltonian_np(z, k)
+#     H_new = hamiltonian_np(z_em, k)
 
-    print(H_old)
-    print(H_new)
-    print(H_new-H_old)
+#     print(H_old)
+#     print(H_new)
+#     print(H_new-H_old)
 
-    # ----------------------------------------------------------
-    # Test complete solver
-    # ----------------------------------------------------------
+#     # ----------------------------------------------------------
+#     # Test complete solver
+#     # ----------------------------------------------------------
 
-    t_grid = np.linspace(0.0, 1.0, 101)
+#     t_grid = np.linspace(0.0, 1.0, 101)
 
-    trajectory = energy_momentum_solver(
-        z,
-        t_grid,
-        k,
-        substeps=15
-    )
+#     trajectory = energy_momentum_solver(
+#         z,
+#         t_grid,
+#         k,
+#         substeps=15
+#     )
 
-    print()
-    print("Trajectory shape:")
-    print(trajectory.shape)
+#     print()
+#     print("Trajectory shape:")
+#     print(trajectory.shape)
 
-    print()
-    print("Final state:")
-    print(trajectory[-1])
+#     print()
+#     print("Final state:")
+#     print(trajectory[-1])
