@@ -932,49 +932,49 @@ def plot_k_diagnostics(
         label="Hamiltonian",
     )
  
-    ax_em.semilogy(
-        t_grid,
-        L_err_plot,
-        color=EM_COLOR,
-        linestyle="-",
-        linewidth=2,
-        marker="*",
-        markersize=4,
-        markevery=1,
-        label="Angular Momentum",
-    )
+    # ax_em.semilogy(
+    #     t_grid,
+    #     L_err_plot,
+    #     color=EM_COLOR,
+    #     linestyle="-",
+    #     linewidth=2,
+    #     marker="*",
+    #     markersize=4,
+    #     markevery=1,
+    #     label="Angular Momentum",
+    # )
 
     
-    ax_em.semilogy(
-    t_grid,
-    P_err_plot,
-    color=EM_COLOR,
-    linestyle="--",
-    linewidth=2,
-    label="Linear Momentum",
-    )
-    ax_em.set_xlabel(r"Time")
-    ax_em.set_ylabel(r"Conservation Error")
+    # ax_em.semilogy(
+    # t_grid,
+    # P_err_plot,
+    # color=EM_COLOR,
+    # linestyle="--",
+    # linewidth=2,
+    # label="Linear Momentum",
+    # )
+    # ax_em.set_xlabel(r"Time")
+    # ax_em.set_ylabel(r"Conservation Error")
  
     # ax_em.set_title(
     #     f"González EM Conservation Errors ($k={k_val:.4f}$)",
     #     pad=10,
     # )
  
-    ax_em.grid(
-        True,
-        which="both",
-        linestyle="--",
-        linewidth=0.5,
-        alpha=0.35,
-    )
+    # ax_em.grid(
+    #     True,
+    #     which="both",
+    #     linestyle="--",
+    #     linewidth=0.5,
+    #     alpha=0.35,
+    # )
  
-    ax_em.legend(
-        fontsize=9,
-        frameon=True,
-    )
+    # ax_em.legend(
+    #     fontsize=9,
+    #     frameon=True,
+    # )
  
-    fig_em.tight_layout()
+    # fig_em.tight_layout()
  
     save_figure(
         fig_em,

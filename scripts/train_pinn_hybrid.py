@@ -38,18 +38,18 @@ torch.set_default_dtype(torch.float64)
 # ===============================================================
 
 # Training
-num_epochs = 4000
-learning_rate =   7.8934e-04
+num_epochs = 7000
+learning_rate =    0.0012123106012995187
 
-grad_clip_max_norm = 1.0
+grad_clip_max_norm =  0.2083207352372745
 # L-BFGS refinement (stage 2, starts from the best Adam checkpoint)
-lbfgs_steps = 50
+lbfgs_steps = 51
 lbfgs_max_iter = 300
-lbfgs_history_size = 60
+lbfgs_history_size = 62
 # Loss weights
-lambda_eq = 0.5333
-lambda_H =  0.3537
-lambda_L =  0.1130
+lambda_eq = 0.5
+lambda_H =  0.5
+# lambda_L =  0.1130
 
 
 # Causal weighting (Wang et al.) - forces early times to be fit
@@ -67,14 +67,14 @@ lambda_L =  0.1130
 t_end = 10.0            # final, full target domain
 # t_end_start = 2.0        # training window width at epoch 0
 # curriculum_epochs = 12000  # epoch at which window reaches t_end (then held fixed)
-num_train_points = 1000  # collocation points (resampled uniformly at random each epoch)
+num_train_points = 2000  # collocation points (resampled uniformly at random each epoch)
 num_eval_points = 500
 
 # ===============================================================
 # Parameter Space
 # ===============================================================
 
-K_ALL = np.linspace(1.0, 10.0, 500)
+# K_ALL = np.linspace(1.0, 10.0, 500)
 
 TRAIN_RATIO = 0.70
 TEST_RATION = 0.30
@@ -86,7 +86,7 @@ if USE_FIXED_SEED:
     rng = np.random.default_rng(RANDOM_SEED)
 else:
    rng = np.random.default_rng()
-
+K_ALL = np.sort(rng.uniform(1.0, 10.0, size=500))   
 #K_ALL (100 points, 1 to 10) + random disjoint 70/30 split, in one line
 # K_train, K_test = np.split(rng.permutation(np.linspace(1.0, 10.0, 500)), [70])
 # K_ALL = np.concatenate([K_train, K_test])
@@ -101,7 +101,7 @@ print(f"Total stored k values (train + test): {len(K_ALL)}")
 print("Training spring constants :", K_train)
 print("Testing spring constants  :", K_test)
 print("Last K_test value:", K_test[-1])
-
+print("Last K_train value:", K_train[-1])
 
 
 
@@ -122,77 +122,44 @@ init_p1 = np.array([0.3, 0.2], dtype=np.float64)
 init_p2 = np.array([-0.1, 0.4], dtype=np.float64)
 y0 = np.concatenate([init_q1, init_q2, init_p1, init_p2]).astype(np.float64)
 
-class Sine(nn.Module):
-    def __init__(self, omega_0=1.0):
-        super().__init__()
-        self.omega_0 = omega_0
-
-    def forward(self, x):
-        return torch.sin(self.omega_0 * x)
-
-    
-# -----------------------------
-# PINN
-# -----------------------------
 class PINN(nn.Module):
-    def __init__(self,init_state,omega_0=30.0):
+    def __init__(self, init_state):
         super().__init__()
 
-        # Fixed initial state, not trainable
-        # Store the initial state inside the model
         self.register_buffer("init_state", init_state)
 
-        # Total initial linear momentum, fixed and not trainable.
-        # Used to derive p2 algebraically so P(t) = P0 exactly for every t
-        # and every parameter value (hard momentum constraint).
-        P0 = init_state[:, 4:6] + init_state[:, 6:8]
-        self.register_buffer("P0", P0)
-
         self.net = nn.Sequential(
-            nn.Linear(2,128),
-            Sine(omega_0),
+            nn.Linear(2, 256),
+            nn.GELU(),
 
-            nn.Linear(128,128),
-            Sine(omega_0),
+            nn.Linear(256, 256),
+            nn.GELU(),
 
-            
+            nn.Linear(256, 256),
+            nn.GELU(),
 
-            nn.Linear(128,6)   # q1(2), q2(2), p1(2) -- p2 is derived, not learned
+            nn.Linear(256, 256),
+            nn.GELU(),
+
+            nn.Linear(256, 8)
         )
-        
-        self._siren_init(omega_0)
 
-    def _siren_init(self, omega_0):
-        """SIREN-style initialization — critical for sine activations to train properly."""
-        linear_layers = [m for m in self.net if isinstance(m, nn.Linear)]
+    def forward(self, t, k):
 
-        with torch.no_grad():
-            first = linear_layers[0]
-            in_dim = first.weight.size(-1)
-            first.weight.uniform_(-1.0 / in_dim, 1.0 / in_dim)
-
-            for layer in linear_layers[1:]:
-                in_dim = layer.weight.size(-1)
-                bound = np.sqrt(6.0 / in_dim) / omega_0
-                layer.weight.uniform_(-bound, bound)
-                
-    def forward(self,t,k):
         f_t = 1.0 - torch.exp(-t)
 
         if not torch.is_tensor(k):
-           k = torch.full_like(t, float(k))
+            k = torch.full_like(t, float(k))
+
         k = k.reshape(-1, 1)
 
         network_input = torch.cat([t, k], dim=1)
-        raw = self.net(network_input)                              # (N, 6): q1, q2, p1 corrections
 
-        state6 = self.init_state[:, :6] + f_t * raw     # q1, q2, p1 satisfy IC as before
+        raw = self.net(network_input)
 
-        p1 = state6[:, 4:6]
-        p2 = self.P0 - p1                                # hard constraint: P(t)=P0, always
+        state = self.init_state + f_t * raw
 
-        return torch.cat([state6, p2], dim=1)            # (N, 8): q1, q2, p1, p2
-
+        return state
     
 # ===============================================================
 # Experiment Configuration
@@ -208,7 +175,7 @@ EXPERIMENT = {
     "name": "lmbda_tuning",
 
     "description":
-"learning rate and lambda tuning for parametrized pinn with t and k as inputs_epochs 7000, lambda_values_0.5333_ 0.3537_0.1130",
+"train_soft_panalized_pinn_using_GELU_to_compute hamiltonian_conservatione_error only",
 
 
     "epochs":num_epochs,
@@ -217,7 +184,7 @@ EXPERIMENT = {
 
     "lambda_eq": lambda_eq,
     "lambda_H": lambda_H,
-    "lambda_L": lambda_L,
+    # "lambda_L": lambda_L,
 
     "lbfgs_steps": lbfgs_steps,
     "lbfgs_max_iter": lbfgs_max_iter,
@@ -226,8 +193,8 @@ EXPERIMENT = {
     "num_eval_points": num_eval_points,
    
     "t_max": t_end,
-    "hidden_dimension": 128,
-    "comments": "Fixed learning_rate_2.5e-04 and lambda_tuning at 7000 epochs only."
+    "hidden_dimension": 256,
+    "comments": "Fixed learning_rate_0.0012123106012995187 and lambda_tuning at 7000 epochs only."
 
 }
 
@@ -284,14 +251,14 @@ test_losses = []
 # Testing component histories
 test_eq_losses = []
 test_ham_losses = []
-test_mom_losses = []
-test_angular_losses = []
+# test_mom_losses = []
+# test_angular_losses = []
 
 # Training component histories
 train_eq_losses = []
 train_ham_losses = []
-train_mom_losses = []
-train_angular_losses = []
+# train_mom_losses = []
+# train_angular_losses = []
 
 # Accuracy histories (1 - normalized RMSE vs the EM reference trajectory)
 train_accuracies = []
@@ -321,8 +288,8 @@ def evaluate_test():
     
     eq_values = []
     ham_values = []
-    mom_values = []
-    angular_values = []
+    # mom_values = []
+    # angular_values = []
     for k_val in K_test:
 
         k_tensor = torch.full(
@@ -369,24 +336,24 @@ def evaluate_test():
         )
         test_ham_loss = ((test_H-H0)**2).mean()
 
-        test_mom_loss = ((linear_momentum_torch(state) - P0) ** 2).mean()
-        test_angular_loss = ((angular_momentum_torch(state) - L0) ** 2).mean()
+        # test_mom_loss = ((linear_momentum_torch(state) - P0) ** 2).mean()
+        # test_angular_loss = ((angular_momentum_torch(state) - L0) ** 2).mean()
 
-        eq_values.append(test_eq_loss)
-        ham_values.append(test_ham_loss)
-        mom_values.append(test_mom_loss)
-        angular_values.append(test_angular_loss)
+        eq_values.append(test_eq_loss.detach())
+        ham_values.append(test_ham_loss.detach())
+        # mom_values.append(test_mom_loss)
+        # angular_values.append(test_angular_loss)
     # -----------------------------------------------------------
     # Average over ALL unseen k values
     # -----------------------------------------------------------
 
     test_eq_loss = torch.stack(eq_values).mean()
     test_ham_loss = torch.stack(ham_values).mean()
-    test_mom_loss = torch.stack(mom_values).mean()
-    test_angular_loss = torch.stack(angular_values).mean()
-    total_test_loss = (lambda_eq * test_eq_loss + lambda_H * test_ham_loss + lambda_L * test_angular_loss)
+    # test_mom_loss = torch.stack(mom_values).mean()
+    # test_angular_loss = torch.stack(angular_values).mean()
+    total_test_loss = (lambda_eq * test_eq_loss + lambda_H * test_ham_loss )
 
-    return (total_test_loss, test_eq_loss, test_ham_loss, test_mom_loss, test_angular_loss)
+    return (total_test_loss, test_eq_loss, test_ham_loss)
 
 # ===============================================================
 # Epoch-wise Hamiltonian conservation error over ALL k values
@@ -556,28 +523,28 @@ def evaluate_prediction_metrics(k_eval):
         ham_loss = ((H - H0_eval) ** 2).mean()
 
         # Linear momentum loss
-        mom_loss = (
-            (linear_momentum_torch(state) - P0) ** 2
-        ).mean()
+        # mom_loss = (
+        #     (linear_momentum_torch(state) - P0) ** 2
+        # ).mean()
 
-        # Angular momentum loss
-        angular_loss = (
-            (angular_momentum_torch(state) - L0) ** 2
-        ).mean()
+        # # Angular momentum loss
+        # angular_loss = (
+        #     (angular_momentum_torch(state) - L0) ** 2
+        # ).mean()
 
         # Total evaluation loss
         eval_loss = (
             lambda_eq * eq_loss
             + lambda_H * ham_loss
-            + lambda_L * angular_loss
+            # + lambda_L * angular_loss
         )
 
     return (
         eval_loss.item(),
         eq_loss.item(),
         ham_loss.item(),
-        mom_loss.item(),
-        angular_loss.item(),
+        # mom_loss.item(),
+        # angular_loss.item(),
     )
 
 
@@ -739,29 +706,29 @@ def evaluate_k_group(k_values):
     # Linear momentum
     # ===========================================================
  
-    P_pinn_all = np.array([
-        linear_momentum_numpy(z)
-        for z in z_pinn_all
-    ])
+    # P_pinn_all = np.array([
+    #     linear_momentum_numpy(z)
+    #     for z in z_pinn_all
+    # ])
  
-    P_em_all = np.array([
-        linear_momentum_numpy(z)
-        for z in z_em_all
-    ])
+    # P_em_all = np.array([
+    #     linear_momentum_numpy(z)
+    #     for z in z_em_all
+    # ])
  
     # ===========================================================
     # Angular momentum
     # ===========================================================
  
-    L_pinn_all = np.array([
-        angular_momentum_numpy(z)
-        for z in z_pinn_all
-    ])
+    # L_pinn_all = np.array([
+    #     angular_momentum_numpy(z)
+    #     for z in z_pinn_all
+    # ])
  
-    L_em_all = np.array([
-        angular_momentum_numpy(z)
-        for z in z_em_all
-    ])
+    # L_em_all = np.array([
+    #     angular_momentum_numpy(z)
+    #     for z in z_em_all
+    # ])
  
     # ===========================================================
     # Conservation errors
@@ -787,23 +754,23 @@ def evaluate_k_group(k_values):
         H_em_all - H_em_all[:, [0]]
     )
  
-    P_err_pinn_all = np.linalg.norm(
-        P_pinn_all - P_pinn_all[:, [0], :],
-        axis=2
-    )
+    # P_err_pinn_all = np.linalg.norm(
+    #     P_pinn_all - P_pinn_all[:, [0], :],
+    #     axis=2
+    # )
  
-    P_err_em_all = np.linalg.norm(
-        P_em_all - P_em_all[:, [0], :],
-        axis=2
-    )
+    # P_err_em_all = np.linalg.norm(
+    #     P_em_all - P_em_all[:, [0], :],
+    #     axis=2
+    # )
  
-    L_err_pinn_all = np.abs(
-        L_pinn_all - L_pinn_all[:, [0]]
-    )
+    # L_err_pinn_all = np.abs(
+    # #     L_pinn_all - L_pinn_all[:, [0]]
+    # )
  
-    L_err_em_all = np.abs(
-        L_em_all - L_em_all[:, [0]]
-    )
+    # L_err_em_all = np.abs(
+    #     L_em_all - L_em_all[:, [0]]
+    # )
  
     # -----------------------------------------------------------
     # Average over ALL k values
@@ -821,25 +788,25 @@ def evaluate_k_group(k_values):
         axis=0
     )
  
-    P_err_pinn = np.mean(
-        P_err_pinn_all,
-        axis=0
-    )
+    # P_err_pinn = np.mean(
+    #     P_err_pinn_all,
+    #     axis=0
+    # )
  
-    P_err_em = np.mean(
-        P_err_em_all,
-        axis=0
-    )
+    # P_err_em = np.mean(
+    #     P_err_em_all,
+    #     axis=0
+    # )
  
-    L_err_pinn = np.mean(
-        L_err_pinn_all,
-        axis=0
-    )
+    # L_err_pinn = np.mean(
+    #     L_err_pinn_all,
+    #     axis=0
+    # )
  
-    L_err_em = np.mean(
-        L_err_em_all,
-        axis=0
-    )
+    # L_err_em = np.mean(
+    #     L_err_em_all,
+    #     axis=0
+    # )
  
     # ===========================================================
     # Trajectory error (exact - prediction)
@@ -879,8 +846,8 @@ def evaluate_k_group(k_values):
  
     per_k_rms = traj_rms_all
     per_k_max = traj_max_all
-    per_k_herr = np.max(H_err_pinn_all, axis=1)
-    per_k_lerr = np.max(L_err_pinn_all, axis=1)
+    # per_k_herr = np.max(H_err_pinn_all, axis=1)
+    # per_k_lerr = np.max(L_err_pinn_all, axis=1)
  
     # per_k_hres = []
     # per_k_eval_loss = []
@@ -893,8 +860,8 @@ def evaluate_k_group(k_values):
             eval_loss_k,
             eq_loss_k,
             ham_loss_k,
-            mom_loss_k,
-            ang_loss_k,
+            # mom_loss_k,
+            # ang_loss_k,
         ) = evaluate_prediction_metrics(k_tensor)
  
     #     per_k_hres.append(eq_loss_k)
@@ -911,11 +878,11 @@ def evaluate_k_group(k_values):
         "H_err_pinn": H_err_pinn,
         "H_err_em": H_err_em,
  
-        "P_err_pinn": P_err_pinn,
-        "P_err_em": P_err_em,
+        # "P_err_pinn": P_err_pinn,
+        # "P_err_em": P_err_em,
  
-        "L_err_pinn": L_err_pinn,
-        "L_err_em": L_err_em,
+        # "L_err_pinn": L_err_pinn,
+        # "L_err_em": L_err_em,
  
         "sol_residual": sol_residual,
         
@@ -925,8 +892,8 @@ def evaluate_k_group(k_values):
         
         "per_k_rms": per_k_rms,
         "per_k_max": per_k_max,
-        "per_k_herr": per_k_herr,
-        "per_k_lerr": per_k_lerr,
+        # "per_k_herr": per_k_herr,
+        # "per_k_lerr": per_k_lerr,
         # "per_k_hres": per_k_hres,
         # "per_k_eval_loss": per_k_eval_loss,
   
@@ -982,18 +949,18 @@ for step in range(num_epochs):
     
     ham_loss = ((H - H0_train_batch) ** 2).mean()
 
-    P = linear_momentum_torch(state)
-    mom_loss = ((P - P0) ** 2).mean()
+    # P = linear_momentum_torch(state)
+    # mom_loss = ((P - P0) ** 2).mean()
 
-    L = angular_momentum_torch(state)
-    angular_loss = ((L - L0)**2).mean()
+    # L = angular_momentum_torch(state)
+    # angular_loss = ((L - L0)**2).mean()
    
    
     
     # mom_loss is intentionally excluded: momentum conservation is now a hard
     # architectural constraint (p2 = P0 - p1), not a penalized soft term.
     # Still computed above for logging/diagnostic purposes only.
-    train_loss = (lambda_eq * eq_loss + lambda_H * ham_loss + lambda_L * angular_loss)
+    train_loss = (lambda_eq * eq_loss + lambda_H * ham_loss )
 
     optimizer.zero_grad(set_to_none=True)
     train_loss.backward()
@@ -1002,7 +969,7 @@ for step in range(num_epochs):
     
     
 
-    test_loss, test_eq_loss, test_ham_loss, test_mom_loss, test_angular_loss = evaluate_test()
+    test_loss, test_eq_loss, test_ham_loss  = evaluate_test()
     # ===============================================================
     # Hamiltonian conservation error over ALL k values
     # ===============================================================
@@ -1019,13 +986,13 @@ for step in range(num_epochs):
 
     test_eq_losses.append(test_eq_loss.item())
     test_ham_losses.append(test_ham_loss.item())
-    test_mom_losses.append(test_mom_loss.item())
-    test_angular_losses.append(test_angular_loss.item())
+    # test_mom_losses.append(test_mom_loss.item())
+    # test_angular_losses.append(test_angular_loss.item())
 
     train_eq_losses.append(eq_loss.item())
     train_ham_losses.append(ham_loss.item())
-    train_mom_losses.append(mom_loss.item())
-    train_angular_losses.append(angular_loss.item())
+    # train_mom_losses.append(mom_loss.item())
+    # train_angular_losses.append(angular_loss.item())
 
     # ===============================================================
     # NEW:
@@ -1079,7 +1046,7 @@ for step in range(num_epochs):
         best_adam_train_step = step
 
 
-    if step % 100 == 0:
+    if step % 7000== 0:
         print(
             f"step {step:4d} | train={train_loss.item():.4e} | test={test_loss.item():.4e} "
             
@@ -1175,15 +1142,15 @@ def lbfgs_closure():
         lbfgs_k
         )
     ham_loss = ((H - H0_lbfgs) ** 2).mean()
-    mom_loss = ((linear_momentum_torch(state) - P0) ** 2).mean()
-    angular_loss = ((angular_momentum_torch(state) - L0) ** 2).mean()
+    # mom_loss = ((linear_momentum_torch(state) - P0) ** 2).mean()
+    # angular_loss = ((angular_momentum_torch(state) - L0) ** 2).mean()
 
     lbfgs_last["eq"] = eq_loss.item()
     lbfgs_last["ham"] = ham_loss.item()
-    lbfgs_last["mom"] = mom_loss.item()
-    lbfgs_last["ang"] = angular_loss.item()
+    # lbfgs_last["mom"] = mom_loss.item()
+    # lbfgs_last["ang"] = angular_loss.item()
 
-    loss = (lambda_eq * eq_loss + lambda_H * ham_loss + lambda_L * angular_loss)
+    loss = (lambda_eq * eq_loss + lambda_H * ham_loss )
     loss.backward()
     torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=grad_clip_max_norm) 
     
@@ -1193,7 +1160,7 @@ def lbfgs_closure():
 for lbfgs_step in range(lbfgs_steps):
     train_loss = optimizer_lbfgs.step(lbfgs_closure)
 
-    test_loss, test_eq_loss, test_ham_loss, test_mom_loss, test_angular_loss = evaluate_test()
+    test_loss, test_eq_loss, test_ham_loss  = evaluate_test()
         # ===========================================================
     # Hamiltonian conservation error over ALL training/testing k
     # ===========================================================
@@ -1232,13 +1199,13 @@ for lbfgs_step in range(lbfgs_steps):
 
     test_eq_losses.append(test_eq_loss.item())
     test_ham_losses.append(test_ham_loss.item())
-    test_mom_losses.append(test_mom_loss.item())
-    test_angular_losses.append(test_angular_loss.item())
+    # test_mom_losses.append(test_mom_loss.item())
+    # test_angular_losses.append(test_angular_loss.item())
 
     train_eq_losses.append(lbfgs_last["eq"])
     train_ham_losses.append(lbfgs_last["ham"])
-    train_mom_losses.append(lbfgs_last["mom"])
-    train_angular_losses.append(lbfgs_last["ang"])
+    # train_mom_losses.append(lbfgs_last["mom"])
+    # train_angular_losses.append(lbfgs_last["ang"])
 
     train_ham_conservation_errors.append(
         train_ham_conservation_error
@@ -1348,14 +1315,14 @@ with torch.no_grad():
     lbfgs_k
     )
     final_ham_loss =  ((H - H0_lbfgs) ** 2).mean()
-    final_mom_loss = ((linear_momentum_torch(final_state) - P0) ** 2).mean()
-    final_angular_loss = ((angular_momentum_torch(final_state) - L0) ** 2).mean()
+    # final_mom_loss = ((linear_momentum_torch(final_state) - P0) ** 2).mean()
+    # final_angular_loss = ((angular_momentum_torch(final_state) - L0) ** 2).mean()
 
 print("Final raw loss magnitudes (final L-BFGS model):")
 print(f"  eq_loss  = {final_eq_loss.item():.4e}")
 print(f"  ham_loss = {final_ham_loss.item():.4e}")
-print(f"  mom_loss = {final_mom_loss.item():.4e}")
-print(f"  ang_loss = {final_angular_loss.item():.4e}")
+# print(f"  mom_loss = {final_mom_loss.item():.4e}")
+# print(f"  ang_loss = {final_angular_loss.item():.4e}")
 # -----------------------------
 # Numerical reference solution
 # -----------------------------
@@ -1764,10 +1731,12 @@ print(f"Number of time points    : {len(t_grid)}")
 #
 # Linear momentum is NOT plotted because it is a hard constraint.
 # ===============================================================
-plot_last_test_k_diagnostics(
+plot_k_diagnostics(
     t_grid,
+    train_sweep,
     test_sweep,
-     K_test,
+    K_train,
+    K_test,
     output_dir,
 )
 
