@@ -45,10 +45,10 @@ lbfgs_steps = 15
 lbfgs_max_iter = 150
 lbfgs_history_size = 20
 # Loss weights
-lambda_eq = 0.4545
-lambda_H = 0.1818
-lambda_P = 0.1818
-lambda_L = 0.1818
+lambda_eq = 0.4348
+lambda_H = 0.3043
+# lambda_P = 0.1818
+lambda_L = 0.2609
 
 # Causal weighting (Wang et al.) - forces early times to be fit
 # before later times are allowed to dominate the loss
@@ -175,7 +175,7 @@ EXPERIMENT = {
 
     "lambda_H": lambda_H,
 
-    "lambda_P": lambda_P,
+    # "lambda_P": lambda_P,
 
     "lambda_L": lambda_L,
 
@@ -633,29 +633,24 @@ save_config(output_dir, EXPERIMENT)
 # Plotting
 # -----------------------------
 
-plot_training_results(
+plot_training_loss_accuracy(
     train_losses,
     test_losses,
-    best_step,
-    eq_losses,
-    ham_losses,
-    linear_momentum_losses,
-    angular_momentum_losses,
-    t_grid,
-    z_pinn,
+    train_accuracies,
+    test_accuracies,
     output_dir,
 )
 
-plot_conservation_errors(
-    t_grid,
-    H_err_pinn,
-    H_err_em,
-    P_err_pinn,
-    P_err_em,
-    L_err_pinn,
-    L_err_em,
-    output_dir,
-)
+# plot_conservation_errors(
+#     t_grid,
+#     H_err_pinn,
+#     H_err_em,
+#     P_err_pinn,
+#     P_err_em,
+#     L_err_pinn,
+#     L_err_em,
+#     output_dir,
+# )
 
 
 
