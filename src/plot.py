@@ -325,7 +325,7 @@ def plot_training_loss_accuracy(
     axes[0].set_xlabel("Epoch")
     axes[0].set_ylabel("Loss")
     axes[0].set_title("(a) Loss vs Epoch")
-
+    
     axes[0].grid(
         True,
         which="both",
