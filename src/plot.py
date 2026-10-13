@@ -6,26 +6,21 @@ Reusable plotting utilities for Hamiltonian PINNs
 
 Author : Rafia Jan
 
-Description
------------
-This module provides reusable plotting functions for
+Figures
+-------
+    * Training loss and accuracy vs epoch
+    * Diagnostics for the last k: solution residual, Hamiltonian
+      error and angular momentum error vs time, with boxplots
+      over K_test
+    * González EM Hamiltonian error
+    * Optuna optimisation history
 
-    • Training history
-    • State comparison
-    • Phase portraits
-    • Hamiltonian conservation
-    • Linear momentum conservation
-    • Angular momentum conservation
-    • Relative trajectory error
+Also handles experiment folders, descriptions, configuration,
+and saving figures together with the data behind them.
 
-It also automatically
-
-    • creates experiment folders
-    • writes experiment descriptions
-    • saves configuration
-    • saves figures
-    • saves plotting data
-
+All figures are built at their final printed width (see fig_size),
+so font sizes in matplotlib equal font sizes in the LaTeX PDF.
+Include them with \\includegraphics[width=<same fraction>\\textwidth].
 =============================================================
 """
 
@@ -34,60 +29,103 @@ import pickle
 from pathlib import Path
 from datetime import datetime
 
-from matplotlib.lines import Line2D
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.ticker import FuncFormatter, LogLocator
+from cycler import cycler
 
-from matplotlib.gridspec import GridSpec
-from matplotlib.ticker import FuncFormatter
-from matplotlib.ticker import LogLocator
 from src.mechanics import (
-hamiltonian_numpy, angular_momentum_numpy, linear_momentum_numpy
+    hamiltonian_numpy, angular_momentum_numpy, linear_momentum_numpy
 )
+
+
 # ============================================================
-# Global Plot Style
+# LaTeX / publication settings
 # ============================================================
+
+# Put \the\textwidth in your .tex file; it prints the value in pt.
+# 345.0 is only the default for the article class at 10 pt.
+TEXTWIDTH_PT = 345.0
+
+
+def fig_size(fraction=1.0, aspect=0.62, width_pt=TEXTWIDTH_PT):
+    """Figure size in inches for a given fraction of the text width.
+    aspect = height / width."""
+    width_in = width_pt / 72.27 * fraction
+    return (width_in, width_in * aspect)
+
+
+# ============================================================
+# Color palette (Okabe-Ito, colour-blind safe)
+# ============================================================
+
+OKABE_ITO = {
+    "black":      "#000000",
+    "orange":     "#E69F00",
+    "sky_blue":   "#56B4E9",
+    "green":      "#009E73",
+    "yellow":     "#F0E442",
+    "blue":       "#0072B2",
+    "vermillion": "#D55E00",
+    "purple":     "#CC79A7",
+}
+
+PINN_COLOR  = OKABE_ITO["blue"]
+SCIPY_COLOR = OKABE_ITO["orange"]
+EM_COLOR    = OKABE_ITO["vermillion"]
+TRAIN_COLOR = OKABE_ITO["blue"]
+TEST_COLOR  = OKABE_ITO["purple"]
+
+
+# ============================================================
+# Global plot style  (single source of truth for line widths)
+# ============================================================
+
+LW = 1.5   # change this one number to change every line in the project
 
 plt.rcParams.update({
+    "axes.prop_cycle": cycler(color=[
+        OKABE_ITO[c] for c in
+        ("blue", "vermillion", "green", "orange", "sky_blue", "purple", "black")
+    ]),
 
-    "font.size":13,
+    "font.family": "serif",
+    "mathtext.fontset": "cm",
+    "font.size": 10,
+    "axes.labelsize": 10,
+    "axes.titlesize": 10,
+    "xtick.labelsize": 9,
+    "ytick.labelsize": 9,
+    "legend.fontsize": 13,
+    "legend.handlelength": 2.5,
+    "legend.markerscale": 1.3,
+    "legend.framealpha": 0.9,
+    "legend.borderpad": 0.4,
+    "legend.labelspacing": 0.3,
 
-    "axes.labelsize":13,
+    "lines.linewidth": LW,
+    "lines.markeredgewidth": LW,
+    "axes.linewidth": 0.8,
+    "boxplot.boxprops.linewidth": LW,
+    "boxplot.whiskerprops.linewidth": LW,
+    "boxplot.capprops.linewidth": LW,
+    "boxplot.medianprops.linewidth": LW,
+    "boxplot.flierprops.markeredgewidth": 1.0,
 
-    "axes.titlesize":15,
+    "grid.linestyle": "--",
+    "grid.linewidth": 0.5,
+    "grid.alpha": 0.35,
 
-    "legend.fontsize":11,
-
-    "figure.figsize":(8,5),
-
-    "figure.dpi":150,
-
-    "savefig.dpi":300,
-     
-    "lines.linewidth": 1.5, 
-
-    "font.family": "serif",     # switch to "sans-serif" if your venue requires it
-
-    "pdf.fonttype": 42,         # embed real fonts in PDF, not outlined paths
+    "figure.figsize": fig_size(1.0),
+    "figure.dpi": 150,
+    "savefig.dpi": 300,
+    "pdf.fonttype": 42,
     "ps.fonttype": 42,
-
-    "axes.linewidth": 1.0,
 })
 
 
 # ============================================================
-# Color Palette
-# ============================================================
-
-PINN_COLOR  = "#0072B2"   # Blue
-SCIPY_COLOR = "#E69F00"   # Orange
-EM_COLOR    = "#D55E00"   # Vermillion
-
-TRAIN_COLOR = "#0072B2"   # Blue
-TEST_COLOR  = "#CC79A7"   # Reddish purple
-
-# ============================================================
-# Plot Utilities
+# Plot utilities
 # ============================================================
 
 def configure_axis(ax):
@@ -99,23 +137,18 @@ def configure_axis(ax):
     ax.tick_params(
         direction="in",
         length=6,
-        width=1.2
+        width=1.2,
     )
 
 
 def save_pickle(obj, filename):
-    """
-    Save any Python object using pickle.
-    """
+    """Save any Python object using pickle."""
     with open(filename, "wb") as file:
-
         pickle.dump(obj, file)
 
 
 def save_data(data, filename):
-    """
-    Save the numerical data used to generate a figure.
-    """
+    """Save the numerical data used to generate a figure."""
     save_pickle(data, filename)
 
 
@@ -124,49 +157,45 @@ def save_figure(fig,
                 figure_name,
                 figure_data=None):
 
-    figures_dir = output_dir/"figures"
-
-    pickle_dir = output_dir/"figures_pickle"
-
-    data_dir = output_dir/"data"
+    figures_dir = output_dir / "figures"
+    pickle_dir = output_dir / "figures_pickle"
+    data_dir = output_dir / "data"
 
     figures_dir.mkdir(exist_ok=True)
-
     pickle_dir.mkdir(exist_ok=True)
-
     data_dir.mkdir(exist_ok=True)
 
     fig.savefig(
-        figures_dir/f"{figure_name}.png",
+        figures_dir / f"{figure_name}.png",
         dpi=plt.rcParams["savefig.dpi"],
-        bbox_inches="tight"
+        bbox_inches="tight",
     )
 
     fig.savefig(
-        figures_dir/f"{figure_name}.pdf",
-        bbox_inches="tight"
+        figures_dir / f"{figure_name}.pdf",
+        bbox_inches="tight",
     )
 
     save_pickle(
         fig,
-        pickle_dir/f"{figure_name}.fig.pickle"
+        pickle_dir / f"{figure_name}.fig.pickle",
     )
 
     if figure_data is not None:
-
         save_data(
             figure_data,
-            data_dir/f"{figure_name}.data.pickle"
+            data_dir / f"{figure_name}.data.pickle",
         )
 
     plt.close(fig)
 
-    # ============================================================
-# Experiment Management
+
+# ============================================================
+# Experiment management
 # ============================================================
 
 def create_experiment_folder(experiment):
-     
+
     project_root = Path(__file__).resolve().parent.parent
     results = project_root / "results"
     results.mkdir(exist_ok=True)
@@ -177,14 +206,14 @@ def create_experiment_folder(experiment):
         results.glob(f"{today}_exp*")
     )
 
-    experiment_number = len(folders)+1
+    experiment_number = len(folders) + 1
 
     folder_name = (
         f"{today}_exp{experiment_number:03d}"
         f"_{experiment['name']}"
     )
 
-    output_dir = results/folder_name
+    output_dir = results / folder_name
 
     output_dir.mkdir()
 
@@ -194,57 +223,54 @@ def create_experiment_folder(experiment):
 def write_description(output_dir,
                       experiment):
 
-    with open(
-        output_dir/"description.txt",
-        "w"
-    ) as f:
+    with open(output_dir / "description.txt", "w") as f:
 
-        f.write("="*60+"\n")
-
+        f.write("=" * 60 + "\n")
         f.write("Hamiltonian PINN Experiment\n")
-
-        f.write("="*60+"\n\n")
-
-        f.write(
-            experiment["description"]
-        )
+        f.write("=" * 60 + "\n\n")
+        f.write(experiment["description"])
 
 
 def save_config(output_dir,
                 experiment):
 
-    with open(
-        output_dir/"config.json",
-        "w"
-    ) as f:
+    with open(output_dir / "config.json", "w") as f:
 
         json.dump(
             experiment,
             f,
-            indent=4
+            indent=4,
         )
 
 
-    
-
-
- 
 # ============================================================
-# Statistics helper
+# Statistics helpers
 # ============================================================
- 
+
 def _approx_mode(arr, bins=50):
     """Continuous-data stand-in for a statistical mode: the center of
     the histogram bin with the highest count. A literal mode is not
     meaningful for continuous floating-point errors."""
- 
+
+    arr = np.asarray(arr)
     finite = arr[np.isfinite(arr)]
     if finite.size == 0:
         return np.nan
-    hist, edges = np.histogram(arr, bins=bins)
+    hist, edges = np.histogram(finite, bins=bins)
     i = hist.argmax()
     return 0.5 * (edges[i] + edges[i + 1])
- 
+
+
+def _box_stats(arr):
+    arr = np.asarray(arr)
+    return {
+        "mean": np.mean(arr),
+        "median": np.median(arr),
+        "mode": _approx_mode(arr),
+        "std": np.std(arr),
+    }
+
+
 def _sci_notation(y, pos=None):
     """Always format a tick as mantissa x 10^exponent, in the same
     style no matter what range the axis spans."""
@@ -254,30 +280,41 @@ def _sci_notation(y, pos=None):
     mantissa = y / (10 ** exponent)
     return rf"${mantissa:.1f}\times10^{{{exponent}}}$"
 
- 
- 
-# ============================================================
-# Consolidated training + conservation plot
-#
-# All K_train values are averaged into ONE training curve.
-# All K_test values are averaged into ONE testing curve.
-# No individual-k plots are generated.
-#
-# Panels:
-#   
-#   (0,0)  Loss vs epoch  (train / test)
-#   (0,1)  reserved for accuracy vs epoch  (left blank for now)
-#   (1,0)  Conservation errors — 2 stacked sub-rows
-#              top    = Hamiltonian error vs time
-#              bottom = Angular momentum error vs time
-#   (1,1)  Solution residual vs time (sol_residual(t_n), train vs test)
-#
-# sol_residual(t_n) = (1/|K|) * sum_i || z_EM(t_n,k_i) - z_pinn(t_n,k_i) ||
-# computed here from each sweep's "z_em" / "z_pinn" arrays.
-#
-# Linear momentum is NOT plotted because it is a hard constraint.
-# ============================================================
- 
+
+def _draw_box(ax, values):
+    """One boxplot over a set of per-k values, in the test colour."""
+
+    ax.boxplot(
+        np.asarray(values),
+        tick_labels=[""],
+        showmeans=True,
+        boxprops=dict(color=TEST_COLOR),
+        whiskerprops=dict(color=TEST_COLOR),
+        capprops=dict(color=TEST_COLOR),
+        medianprops=dict(color=TEST_COLOR),
+        flierprops=dict(markeredgecolor=TEST_COLOR),
+        meanprops=dict(
+            marker="^",
+            markerfacecolor=TEST_COLOR,
+            markeredgecolor=TEST_COLOR,
+            markersize=6,
+        ),
+    )
+
+    ax.set_yscale("linear")
+    ax.yaxis.set_major_formatter(FuncFormatter(_sci_notation))
+    ax.tick_params(
+        axis="y",
+        which="both",
+        left=True,
+        right=False,
+        labelright=False,
+        labelleft=True,
+        pad=2,
+    )
+    ax.margins(y=0.08)
+
+
 # ============================================================
 # Training loss and prediction accuracy vs epoch
 # ============================================================
@@ -288,28 +325,22 @@ def plot_training_loss_accuracy(
         train_accuracies,
         test_accuracies,
         output_dir,
-       
 ):
-    
-   
 
     epochs = np.arange(1, len(train_losses) + 1)
 
     fig, axes = plt.subplots(
         1,
         2,
-        figsize=(14, 4.5),
+        figsize=fig_size(1.0, aspect=0.45),
+        constrained_layout=True,
     )
 
-    # ========================================================
-    # (a) Loss vs Epoch
-    # ========================================================
-
+    # (a) Loss vs epoch
     axes[0].semilogy(
         epochs,
         train_losses,
         color=TRAIN_COLOR,
-        linewidth=2,
         label=r"$K_{\mathrm{train}}$",
     )
 
@@ -317,7 +348,6 @@ def plot_training_loss_accuracy(
         epochs,
         test_losses,
         color=TEST_COLOR,
-        linewidth=2,
         linestyle="--",
         label=r"$K_{\mathrm{test}}$",
     )
@@ -325,29 +355,14 @@ def plot_training_loss_accuracy(
     axes[0].set_xlabel("Epoch")
     axes[0].set_ylabel("Loss")
     axes[0].set_title("(a) Loss vs Epoch")
-    
-    axes[0].grid(
-        True,
-        which="both",
-        linestyle="--",
-        linewidth=0.5,
-        alpha=0.35,
-    )
+    axes[0].grid(True, which="both")
+    axes[0].legend(frameon=True)
 
-    axes[0].legend(
-        frameon=True,
-        fontsize=9,
-    )
-
-    # ========================================================
-    # (b) Accuracy vs Epoch
-    # ========================================================
-
+    # (b) Accuracy vs epoch
     axes[1].plot(
         epochs,
         train_accuracies,
         color=TRAIN_COLOR,
-        linewidth=2,
         label=r"$K_{\mathrm{train}}$",
     )
 
@@ -355,7 +370,6 @@ def plot_training_loss_accuracy(
         epochs,
         test_accuracies,
         color=TEST_COLOR,
-        linewidth=2,
         linestyle="--",
         label=r"$K_{\mathrm{test}}$",
     )
@@ -373,25 +387,8 @@ def plot_training_loss_accuracy(
         100.5,
     )
 
-    axes[1].grid(
-        True,
-        linestyle="--",
-        linewidth=0.5,
-        alpha=0.35,
-    )
-
-    axes[1].legend(
-        frameon=True,
-        fontsize=9,
-    )
-
-    
- 
-    # ========================================================
-    # Layout
-    # ========================================================
-
-    fig.tight_layout()
+    axes[1].grid(True)
+    axes[1].legend(frameon=True)
 
     save_figure(
         fig,
@@ -403,32 +400,22 @@ def plot_training_loss_accuracy(
             "test_losses": np.asarray(test_losses),
             "train_accuracies": np.asarray(train_accuracies),
             "test_accuracies": np.asarray(test_accuracies),
-            
         },
     )
-  
- # ============================================================
-# Conservation errors (train vs test) — standalone figure
-#
-# Two subplots stacked vertically, EACH with its own independent
-# time axis (not shared, not nested inside another figure):
-#
-#   Row 1: Hamiltonian conservation error vs time
-#   Row 2: Angular momentum conservation error vs time
+
+
 # ============================================================
-# ============================================================
-# Last test-k diagnostics
+# Last-k diagnostics
 #
-# (a) Solution residual
-# (b) Hamiltonian conservation error
-# (c) Angular momentum conservation error
+# Left column : time series for the last training k
+#               (a) solution residual
+#               (b) Hamiltonian conservation error
+#               (c) angular momentum conservation error
+# Right column: boxplot over ALL K_test values, taken from
+#               test_sweep["per_k_rms" / "per_k_herr" / "per_k_lerr"]
+#               (already computed in evaluate_k_group)
 # ============================================================
 
-# Column 2 (new): one box per row, pooling every (k, t) point
-# across ALL 30 K_test values - i.e. the PINN's generalization
-# spread on the held-out test set, as a single statistical
-# summary rather than a per-k line.
-# ============================================================
 def plot_k_diagnostics(
         t_grid,
         train_sweep,
@@ -437,452 +424,78 @@ def plot_k_diagnostics(
         output_dir,
 ):
 
-    # --------------------------------------------------------
-    #  Last seen train k — used for the time-series panels
-    # --------------------------------------------------------
-
+    # Last seen train k, used for the time-series panels
     k_val = float(k_values[-1])
 
     z_pinn = train_sweep["z_pinn"][-1]
-    z_em   = train_sweep["z_em"][-1]
+    z_em = train_sweep["z_em"][-1]
 
-    # --------------------------------------------------------
     # Solution residual
-    # --------------------------------------------------------
-
     sol_residual = np.linalg.norm(
         z_pinn - z_em,
         axis=1,
     )
 
-    # --------------------------------------------------------
     # Hamiltonian conservation error
-    # --------------------------------------------------------
+    H_pinn = hamiltonian_numpy(z_pinn, k_val)
+    H_em = hamiltonian_numpy(z_em, k_val)
 
-    H_pinn = hamiltonian_numpy(
-        z_pinn,
-        k_val,
-    )
+    H_err_pinn = np.abs(H_pinn - H_pinn[0])
+    H_err_em = np.abs(H_em - H_em[0])
 
-    H_em = hamiltonian_numpy(
-        z_em,
-        k_val,
-    )
-
-    H_err_pinn = np.abs(
-        H_pinn - H_pinn[0]
-    )
-
-    H_err_em = np.abs(
-        H_em - H_em[0]
-    )
-
-    # --------------------------------------------------------
     # Angular momentum conservation error
+    L_pinn = angular_momentum_numpy(z_pinn)
+    L_em = angular_momentum_numpy(z_em)
+
+    L_err_pinn = np.abs(L_pinn - L_pinn[0])
+    L_err_em = np.abs(L_em - L_em[0])
+
+    # Pooled statistics over all K_test values
+    sol_residual_box = np.asarray(test_sweep["per_k_rms"])
+    H_err_box = np.asarray(test_sweep["per_k_herr"])
+    L_err_box = np.asarray(test_sweep["per_k_lerr"])
+
     # --------------------------------------------------------
-
-    L_pinn = angular_momentum_numpy(
-        z_pinn
-    )
-
-    L_em = angular_momentum_numpy(
-        z_em
-    )
-
-    L_err_pinn = np.abs(
-        L_pinn - L_pinn[0]
-    )
-
-    L_err_em = np.abs(
-        L_em - L_em[0]
-    )
-
-
-    
-    # --------------------------------------------------------
-    # ALL K_test values (column 2) - pooled generalization stats
-    #
-    # These come straight from evaluate_k_group's own per_k_rms /
-    # per_k_herr / per_k_lerr (already computed there, one value
-    # per test k) - no re-computation of Hamiltonian / angular
-    # momentum here.
-    # --------------------------------------------------------
- 
-    sol_residual_box = test_sweep["per_k_rms"]
-    H_err_box = test_sweep["per_k_herr"]
-    L_err_box = test_sweep["per_k_lerr"]
-
-
-    #========================================================
     # Figure: 3 rows x 2 columns
-    #
-    # sharey="row": each box plot shares its row's y-axis (and
-    # log scale) with the matching time-series plot.
-    # sharex="col": the 3 time-series plots share one time axis;
-    # the 3 box plots share one (trivial, single-category) axis.
-    # ========================================================
- 
-    # ========================================================
-    # Figure
-    # ========================================================
+    # --------------------------------------------------------
 
     fig, axes = plt.subplots(
         3,
         2,
-        figsize=(13.5, 10.5),
+        figsize=fig_size(1.0, aspect=1.0),
         sharex="col",
         sharey=False,
         gridspec_kw={"width_ratios": [1, 1]},
+        constrained_layout=True,
     )
 
-    # ========================================================
-    # (a) Solution residual
-    # ========================================================
+    rows = [
+        (sol_residual, sol_residual_box, "(a) Solution residual", "(a')"),
+        (H_err_pinn, H_err_box, "(b) Hamiltonian error", "(b')"),
+        (L_err_pinn, L_err_box, "(c) Angular momentum error", "(c')"),
+    ]
 
-    axes[0,0].semilogy(
-        t_grid,
-        sol_residual,
-        color=PINN_COLOR,
-        linewidth=2,
-    )
+    for r, (series, box, title, box_title) in enumerate(rows):
 
-    # axes[0,0].set_ylabel(
-        # r"$\|\mathbf{z}_{\mathrm{PINN}}-\mathbf{z}_{\mathrm{EM}}\|_2$"
-    # )
+        ax_t, ax_b = axes[r, 0], axes[r, 1]
 
-    axes[0, 0].set_title(
-        "(a) Solution Residual",
-        pad=10,
-    )
+        ax_t.semilogy(
+            t_grid,
+            series,
+            color=PINN_COLOR,
+        )
+        ax_t.yaxis.set_minor_locator(
+            LogLocator(base=10, subs=np.arange(2, 10))
+        )
+        ax_t.set_title(title, pad=8)
+        ax_t.grid(True, which="both")
 
-    axes[0, 0].grid(
-        True,
-        which="both",
-        linestyle="--",
-        linewidth=0.5,
-        alpha=0.35,
-    )
+        _draw_box(ax_b, box)
+        ax_b.set_title(box_title, pad=8)
+        ax_b.grid(True, which="both")
 
-    
-    residual_stats = np.asarray(sol_residual_box)
-    
-    residual_mean = np.mean(sol_residual_box)
-    residual_median = np.median(sol_residual_box)
-    residual_mode = _approx_mode(sol_residual_box)
-    residual_std = np.std(sol_residual_box)
-    axes[0, 1].boxplot(
-        sol_residual_box,
-        tick_labels=[""],
-        showmeans=True,
-        boxprops=dict(color=TEST_COLOR),
-        whiskerprops=dict(color=TEST_COLOR),
-        capprops=dict(color=TEST_COLOR),
-        medianprops=dict(color=TEST_COLOR),
-        flierprops=dict(markeredgecolor=TEST_COLOR),
-        meanprops=dict(
-            marker="^",
-            markerfacecolor=TEST_COLOR,
-            markeredgecolor=TEST_COLOR,
-            markersize=6,
-        ),
-    )
- 
-    axes[0, 0].set_yscale("log")
-    axes[0, 0].yaxis.set_minor_locator(
-    LogLocator(base=10, subs=np.arange(2, 10))
-)
-    axes[0, 1].set_yscale("linear")
-    axes[0, 1].yaxis.set_major_formatter(FuncFormatter(_sci_notation))
-    # axes[0, 1].yaxis.tick_right()
-    axes[0, 1].tick_params(
-        axis="y",
-        which="both",
-        left=True,
-        right=False,
-        labelright=False,
-        labelleft=True,
-    )
-    axes[0, 1].margins(y=0.08)
-    residual_stats = {
-        "mean": residual_mean,
-        "median": residual_median,
-        "mode": residual_mode,
-        "std": residual_std,
-    }
- 
-    axes[0, 1].set_title("(a')" , pad=4
-    )
+    axes[2, 0].set_xlabel("Time")
 
-    axes[0, 1].grid(
-        True,
-        which="both",
-        linestyle="--",
-        linewidth=0.5,
-        alpha=0.35,
-    )
- 
- 
-    # ========================================================
-    # (b) Hamiltonian conservation
-    # ========================================================
-
-    axes[1,0].semilogy(
-        t_grid,
-        H_err_pinn,
-        color=PINN_COLOR,
-        linewidth=2,
-        label="PINN",
-    )
-
-    # axes[1,0].semilogy(
-    #     t_grid,
-    #     H_err_em,
-    #     color=EM_COLOR,
-    #     linestyle="--",
-    #     linewidth=2,
-    #     label="González EM",
-    # )
-
-    # axes[1,0].set_ylabel(
-    #     r"$|H(t)-H(0)|$"
-    # )
-
-    axes[1,0].set_title(
-        "(b) Hamiltonian Conservation Error",
-        pad=10,
-    )
-
-    axes[1,0].grid(
-        True,
-        which="both",
-        linestyle="--",
-        linewidth=0.5,
-        alpha=0.35,
-    )
-
-    # axes[1,0].legend(
-    #     fontsize=9,
-    #     frameon=True,
-    # )
-
-   
-    H_err_box = np.asarray(H_err_box)
- 
-    H_err_mean = np.mean(H_err_box)
-    H_err_median = np.median(H_err_box)
-    H_err_mode = _approx_mode(H_err_box)
-    H_err_std = np.std(H_err_box)
- 
-    axes[1, 1].boxplot(
-        H_err_box,
-        tick_labels=[""],
-        showmeans=True,
-        boxprops=dict(color=TEST_COLOR),
-        whiskerprops=dict(color=TEST_COLOR),
-        capprops=dict(color=TEST_COLOR),
-        medianprops=dict(color=TEST_COLOR),
-        flierprops=dict(markeredgecolor=TEST_COLOR),
-        meanprops=dict(
-            marker="^",
-            markerfacecolor=TEST_COLOR,
-            markeredgecolor=TEST_COLOR,
-            markersize=6,
-        ),
-    )
- 
-    axes[1, 0].set_yscale("log")
-    axes[1, 0].yaxis.set_minor_locator(
-    LogLocator(base=10, subs=np.arange(2, 10))
-)
-    axes[1, 1].set_yscale("linear")
-    axes[1, 1].yaxis.set_major_formatter(FuncFormatter(_sci_notation))
-    axes[1, 1].tick_params(
-        axis="y",
-        which="both",
-        left=True,
-        right=False,
-        labelright=False,
-        labelleft=True,
-        labelsize=10,
-        pad=2,
-    )
-    axes[1, 1].margins(y=0.08)
-    H_err_stats = {
-        "mean": H_err_mean,
-        "median": H_err_median,
-        "mode": H_err_mode,
-        "std": H_err_std,
-    }
- 
-    axes[1, 1].set_title(
-        "(b')", pad=12
-    )
-
-    axes[1, 1].grid(
-        True,
-        which="both",
-        linestyle="--",
-        linewidth=0.5,
-        alpha=0.35,
-    )
- 
-    # ========================================================
-    # (c) Angular momentum conservation
-    # ========================================================
-
-    axes[2,0].semilogy(
-        t_grid,
-        L_err_pinn,
-        color=PINN_COLOR,
-        linewidth=2,
-        label="PINN",
-    )
-
-    # axes[2,0].semilogy(
-    #     t_grid,
-    #     L_err_em,
-    #     color=EM_COLOR,
-    #     linestyle="",
-    #     linewidth=2,
-    #     label="González EM",
-    # )
-
-    axes[2,0].set_xlabel(
-        r"Time"
-    )
-
-    # axes[2,0].set_ylabel(
-    #     r"$|L(t)-L(0)|$"
-    # )
-
-    axes[2,0].set_title(
-        "(c) Angular Momentum Conservation Error",
-        pad=10,
-    )
-
-    axes[2,0].grid(
-        True,
-        which="both",
-        linestyle="--",
-        linewidth=0.5,
-        alpha=0.35,
-    )
-
-    # axes[2,0].legend(
-    #     fontsize=9,
-    #     frameon=True,
-    # )
-
-    
-    
-    L_err_box = np.asarray(L_err_box)
- 
-    L_err_mean = np.mean(L_err_box)
-    L_err_median = np.median(L_err_box)
-    L_err_mode = _approx_mode(L_err_box)
-    L_err_std = np.std(L_err_box)
- 
-    axes[2, 1].boxplot(
-        L_err_box,
-        tick_labels=[""],
-        showmeans=True,
-        boxprops=dict(color=TEST_COLOR),
-        whiskerprops=dict(color=TEST_COLOR),
-        capprops=dict(color=TEST_COLOR),
-        medianprops=dict(color=TEST_COLOR),
-        flierprops=dict(markeredgecolor=TEST_COLOR),
-        meanprops=dict(
-            marker="^",
-            markerfacecolor=TEST_COLOR,
-            markeredgecolor=TEST_COLOR,
-            markersize=6,
-        ),
-    )
-
-    axes[2, 0].set_yscale("log")
-    axes[2, 0].yaxis.set_minor_locator(
-        LogLocator(base=10, subs=np.arange(2, 10))
-    )
-    axes[2, 1].set_yscale("linear")
-    axes[2, 1].yaxis.set_major_formatter(FuncFormatter(_sci_notation))
-    axes[2, 1].tick_params(
-        axis="y",
-        which="both",
-        left=True,
-        right=False,
-        labelright=False,
-        labelleft=True,
-        labelsize=10,
-        pad=2,
-    )
-    axes[2, 1].margins(y=0.08)
-    L_err_stats = {
-        "mean": L_err_mean,
-        "median": L_err_median,
-        "mode": L_err_mode,
-        "std": L_err_std,
-    }
- 
- 
-    axes[2, 1].set_title(
-        "(c')", pad=12
-        
-    )
- 
-    axes[2, 1].grid(
-        True,
-        which="both",
-        linestyle="--",
-        linewidth=0.5,
-        alpha=0.35,
-    )
- 
-    # ========================================================
-    # Overall title
-    # ========================================================
-
-    # fig.suptitle(
-    #     rf"Diagnostics at $k={k_val:.4f}$ ",
-        
-    #     fontsize=14,
-    # )
-
-    
-    # Single shared legend for the whole figure (replaces the per-panel
-    # "PINN" legends): one entry for the PINN time-series color, one for
-    # the PINN-Test boxplot color.
-
-    # legend_elements = [ Line2D([0], [0], color=PINN_COLOR, lw=2, label="PINN TRAIN"),
-    #     Line2D([0], [0], color=TEST_COLOR, lw=2, label="PINN TEST"),
-    #     ]
-    # fig.legend(
-    #     handles=legend_elements,
-    #     loc="upper right",
-    #     bbox_to_anchor=(0.01, 0.995),
-    #     fontsize=10,
-    #     frameon=True,
-    #     ncol=2,
-    # )
-    fig.subplots_adjust(
-        left=0.06,
-        right=0.97,
-        top=0.90,
-        bottom=0.07,
-        wspace=0.4,
-        hspace=0.5,
-    )
-    
-
-    # Shared header for the boxplot column (replaces the per-panel titles)
-    # box_col_x = (axes[0, 1].get_position().x0 + axes[0, 1].get_position().x1) / 2
-    # fig.text(
-    #     box_col_x,
-    #     0.945,
-    #     "PINN Generalization",
-    #     ha="center",
-    #     va="bottom",
-    #     fontsize=12,
-    # )
     save_figure(
         fig,
         output_dir,
@@ -898,84 +511,33 @@ def plot_k_diagnostics(
             "per_k_rms": sol_residual_box,
             "per_k_herr": H_err_box,
             "per_k_lerr": L_err_box,
- 
-            "per_k_rms_stats": residual_stats,
-            "per_k_herr_stats": H_err_stats,
-            "per_k_lerr_stats": L_err_stats,
+
+            "per_k_rms_stats": _box_stats(sol_residual_box),
+            "per_k_herr_stats": _box_stats(H_err_box),
+            "per_k_lerr_stats": _box_stats(L_err_box),
         },
     )
-    
-    # ========================================================
-    # González EM: Hamiltonian, Angular Momentum & Linear
-    # Momentum conservation errors, all vs time
-    # ========================================================
-    
 
-    # Linear momentum error
-    P_em = linear_momentum_numpy(z_em)
-    P_err_em = np.linalg.norm(P_em - P_em[0], axis=1)
+    # --------------------------------------------------------
+    # González EM: Hamiltonian conservation error vs time
+    # --------------------------------------------------------
 
     # Machine-precision floor ONLY for log-scale visualization
     eps = np.finfo(float).eps
-
     H_err_plot = np.maximum(H_err_em, eps)
-    L_err_plot = np.maximum(L_err_em, eps)
-    P_err_plot = np.maximum(P_err_em, eps)
-    fig_em, ax_em = plt.subplots(figsize=(7.0, 4.5))
- 
+
+    fig_em, ax_em = plt.subplots(
+        figsize=fig_size(0.6),
+        constrained_layout=True,
+    )
+
     ax_em.semilogy(
         t_grid,
         H_err_plot,
         color=EM_COLOR,
-        linestyle="-",
-        linewidth=2,
         label="Hamiltonian",
     )
- 
-    # ax_em.semilogy(
-    #     t_grid,
-    #     L_err_plot,
-    #     color=EM_COLOR,
-    #     linestyle="-",
-    #     linewidth=2,
-    #     marker="*",
-    #     markersize=4,
-    #     markevery=1,
-    #     label="Angular Momentum",
-    # )
 
-    
-    # ax_em.semilogy(
-    # t_grid,
-    # P_err_plot,
-    # color=EM_COLOR,
-    # linestyle="--",
-    # linewidth=2,
-    # label="Linear Momentum",
-    # )
-    # ax_em.set_xlabel(r"Time")
-    # ax_em.set_ylabel(r"Conservation Error")
- 
-    # ax_em.set_title(
-    #     f"González EM Conservation Errors ($k={k_val:.4f}$)",
-    #     pad=10,
-    # )
- 
-    # ax_em.grid(
-    #     True,
-    #     which="both",
-    #     linestyle="--",
-    #     linewidth=0.5,
-    #     alpha=0.35,
-    # )
- 
-    # ax_em.legend(
-    #     fontsize=9,
-    #     frameon=True,
-    # )
- 
-    # fig_em.tight_layout()
- 
     save_figure(
         fig_em,
         output_dir,
@@ -985,14 +547,14 @@ def plot_k_diagnostics(
             "t_grid": t_grid,
             "H_err_em": H_err_em,
             "L_err_em": L_err_em,
-            "P_err_em": P_err_em,
         },
     )
- 
+
+
 # ============================================================
 # Optuna optimization history (objective vs trial)
 # ============================================================
- 
+
 def plot_optuna_history(
         study,
         output_dir,
@@ -1001,7 +563,7 @@ def plot_optuna_history(
 ):
     """
     Publication-style objective-vs-trial plot for an Optuna study.
- 
+
     Parameters
     ----------
     study : optuna.Study
@@ -1015,33 +577,36 @@ def plot_optuna_history(
     show_pruned : bool
         If True, pruned trials are overlaid as separate markers.
     """
- 
+
     df = study.trials_dataframe()
- 
+
     completed = df[df["state"] == "COMPLETE"].sort_values("number")
     pruned = df[df["state"] == "PRUNED"].sort_values("number")
- 
+
     trial_nums = completed["number"].to_numpy()
     values = completed["value"].to_numpy()
- 
+
     if direction == "minimize":
         running_best = np.minimum.accumulate(values)
     else:
         running_best = np.maximum.accumulate(values)
- 
-    fig, ax = plt.subplots(figsize=(7, 4.5))
- 
+
+    fig, ax = plt.subplots(
+        figsize=fig_size(0.6),
+        constrained_layout=True,
+    )
+
     ax.scatter(
         trial_nums,
         values,
         s=22,
         facecolors="none",
         edgecolors=PINN_COLOR,
-        linewidths=2,
+        linewidths=LW,
         alpha=0.85,
         label="Completed trial",
     )
- 
+
     if show_pruned and not pruned.empty:
         ax.scatter(
             pruned["number"],
@@ -1052,37 +617,24 @@ def plot_optuna_history(
             alpha=0.85,
             label="Pruned trial",
         )
- 
+
     ax.plot(
         trial_nums,
         running_best,
         color=TEST_COLOR,
-        linewidth=2,
         label="Best value",
     )
- 
+
     ax.set_yscale("log")
     ax.set_xlabel("Trial number")
     ax.set_ylabel("Objective value")
     ax.set_title("Optuna Optimization History")
- 
+
     configure_axis(ax)
- 
-    ax.grid(
-        True,
-        which="both",
-        linestyle="--",
-        linewidth=2,
-        alpha=0.85,
-    )
- 
-    ax.legend(
-        fontsize=9,
-        frameon=True,
-    )
- 
-    fig.tight_layout()
- 
+    ax.grid(True, which="both")
+
+    ax.legend(frameon=True)
+
     save_figure(
         fig,
         output_dir,
@@ -1095,5 +647,5 @@ def plot_optuna_history(
             "pruned_value": pruned["value"].to_numpy(),
         },
     )
- 
-    return fig    
+
+    return fig
