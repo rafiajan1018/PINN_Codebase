@@ -81,10 +81,10 @@ def fig_size(fraction=1.0, aspect=0.62, width_pt=TEXTWIDTH_PT):
 # The first two entries form the top row, the last two the bottom row.
 
 RUNS = {
-    "Arch 1": Path("results/2026-09-27_exp001_optuna_trial66_adopted"),
-    "Arch 2": Path("results/2026-10-05_exp001_optuna_trial24_adopted"),
-    "Arch 3": Path("results/2026-10-07_exp002_siren_parametric_hard_linear_soft_angular"),
-    "Arch 4": Path("results/2026-09-23_exp001_optuna_trial58_adopted"),
+    "Model A": Path("results/2026-09-27_exp001_optuna_trial66_adopted"),
+    "Model B": Path("results/2026-10-05_exp001_optuna_trial24_adopted"),
+    "Model C": Path("results/2026-10-07_exp002_siren_parametric_hard_linear_soft_angular"),
+    "Model D": Path("results/2026-09-23_exp001_optuna_trial58_adopted"),
 }
 
 OUTPUT_DIR = Path("results/comparison")
@@ -238,8 +238,9 @@ def plot_loss_accuracy_grid(runs, output_dir, share_y=False,
     for c in range(2):
         axes[0, c].tick_params(labelbottom=False)
 
-    train_kw = dict(ls="-", lw=1.6)
-    test_kw = dict(ls=(0, (4, 2)), lw=1.2)
+    train_kw = dict(ls="-", lw=2.2)
+    test_kw = dict(ls=(0, (3, 2)), lw=1.0, marker="o", markersize=4.5,
+                   markerfacecolor="white", markeredgewidth=1.0)
 
     for row, group in enumerate(groups):
         for n in group:
@@ -247,12 +248,13 @@ def plot_loss_accuracy_grid(runs, output_dir, share_y=False,
             tr = data[n]
             ep = np.asarray(tr["epochs"])
             col = COLORS[i]
+            mev = max(1, len(ep) // 15)
 
             axes[row, 0].semilogy(ep, tr["train_losses"], color=col, zorder=2, **train_kw)
-            axes[row, 0].semilogy(ep, tr["test_losses"], color=col, zorder=3, **test_kw)
+            axes[row, 0].semilogy(ep, tr["test_losses"], color=col, zorder=3, markevery=mev, **test_kw)
 
             axes[row, 1].plot(ep, tr["train_accuracies"], color=col, zorder=2, **train_kw)
-            axes[row, 1].plot(ep, tr["test_accuracies"], color=col, zorder=3, **test_kw)
+            axes[row, 1].plot(ep, tr["test_accuracies"], color=col, zorder=3, markevery=mev, **test_kw)
 
         axes[row, 0].set_ylabel("Loss")
         axes[row, 1].set_ylabel("Accuracy (%)")
@@ -273,7 +275,7 @@ def plot_loss_accuracy_grid(runs, output_dir, share_y=False,
         handles=arch_handles,
         loc="center",
         ncol=2,
-        title="Architecture",
+        # title="Architecture",
         fontsize=legend_fontsize,
         title_fontsize=legend_fontsize,
         handlelength=1.8,
@@ -293,7 +295,7 @@ def plot_loss_accuracy_grid(runs, output_dir, share_y=False,
         handles=style_handles,
         loc="center",
         ncol=1,
-        title="Data set",
+        # title="Data set",
         fontsize=legend_fontsize,
         title_fontsize=legend_fontsize,
         handlelength=2.6,
