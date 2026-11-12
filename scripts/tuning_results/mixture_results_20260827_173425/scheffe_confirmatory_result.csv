@@ -1,2 +1,0 @@
-lambda_eq,lambda_H,lambda_L,final_loss,eq_loss_raw,ham_loss_raw,ang_loss_raw,response,predicted_response,epochs
-1.0,0.0,0.0,0.402619678311165,0.402619678311165,9.79365904138311,0.00033100032758171167,0.402619678311165,-0.2512398222717743,200

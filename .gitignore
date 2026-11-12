@@ -28,4 +28,10 @@ logs/
 *.svg
 
 # Jupyter
-.ipynb_checkpoints/
+.ipynb_checkpoints/*
+
+# Track only Python files
+*
+!*/
+!*.py
+!.gitignore
