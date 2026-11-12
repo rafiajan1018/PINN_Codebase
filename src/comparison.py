@@ -81,7 +81,7 @@ def set_padded_y_limits(
     ax,
     values,
     log_scale=False,
-    margin=0.20,
+    margin=0.15,
 ):
     values = np.asarray(values, dtype=float)
     values = values[np.isfinite(values)]
@@ -95,7 +95,9 @@ def set_padded_y_limits(
     if log_scale:
 
         if np.any(values <= 0):
-            raise ValueError("Logarithmic axis requires positive values.")
+            raise ValueError(
+                "Logarithmic axis requires positive values."
+            )
 
         log_min = np.log10(ymin)
         log_max = np.log10(ymax)
@@ -134,7 +136,7 @@ def set_padded_y_limits(
 fig, axes = plt.subplots(
     2,
     2,
-    figsize=(10.5, 10.0),
+    figsize=(10, 8),
     layout="constrained",
 )
 
@@ -192,9 +194,14 @@ panels = [
 ]
 
 
+
+
 # ============================================================
 # 6. PLOT TRAINING AND TESTING CURVES
 # ============================================================
+
+X_MARGIN_FRACTION = 0.025
+Y_MARGIN = 0.20
 
 for panel in panels:
 
@@ -206,37 +213,35 @@ for panel in panels:
     test_key = panel["test_key"]
 
     all_values = []
+    all_epochs = []
 
     for model in model_names:
 
         d = data[model]
 
-        epochs = np.asarray(
-            d["epochs"],
-            dtype=float,
-        )
+        epochs = np.asarray(d["epochs"], dtype=float)
+        train = np.asarray(d[train_key], dtype=float)
+        test = np.asarray(d[test_key], dtype=float)
 
-        train = np.asarray(
-            d[train_key],
-            dtype=float,
-        )
-
-        test = np.asarray(
-            d[test_key],
-            dtype=float,
-        )
-
-        if not (
-            len(epochs) == len(train) == len(test)
-        ):
+        if not (len(epochs) == len(train) == len(test)):
             raise ValueError(
                 f"Array length mismatch in {model}"
+            )
+
+        # Validate that all observations can be plotted.
+        if not (
+            np.all(np.isfinite(epochs))
+            and np.all(np.isfinite(train))
+            and np.all(np.isfinite(test))
+        ):
+            raise ValueError(
+                f"Non-finite observations found in {model}"
             )
 
         color = colors[model]
 
         # ----------------------------------------------------
-        # Training: solid line
+        # Training: solid line -- ALL observations
         # ----------------------------------------------------
 
         ax.plot(
@@ -244,7 +249,7 @@ for panel in panels:
             train,
             color=color,
             linestyle="-",
-            linewidth=1.8,
+            linewidth=1.6,
             zorder=2,
         )
 
@@ -252,17 +257,14 @@ for panel in panels:
         # Testing: dashed line + open-circle markers
         # ----------------------------------------------------
 
-        markevery = max(
-            1,
-            len(epochs) // 35,
-        )
+        markevery = max(1, len(epochs) // 35)
 
         ax.plot(
             epochs,
             test,
             color=color,
             linestyle="--",
-            linewidth=1.5,
+            linewidth=1.4,
             marker="o",
             markersize=4,
             markerfacecolor="white",
@@ -272,16 +274,27 @@ for panel in panels:
             zorder=3,
         )
 
-        # Keep every observation for axis-limit calculation.
-        all_values.extend([
-            train,
-            test,
-        ])
-
-    all_values = np.concatenate(all_values)
+        # Preserve every original observation.
+        all_values.extend([train, test])
+        all_epochs.append(epochs)
 
     # --------------------------------------------------------
-    # Y-axis scale and margins
+    # Complete data ranges
+    # --------------------------------------------------------
+
+    all_values = np.concatenate(all_values)
+    all_epochs = np.concatenate(all_epochs)
+
+    xmin = np.min(all_epochs)
+    xmax = np.max(all_epochs)
+
+    xspan = xmax - xmin
+
+    if xspan == 0:
+        xspan = max(abs(xmin), 1.0)
+
+    # --------------------------------------------------------
+    # Y-axis: complete data + margins
     # --------------------------------------------------------
 
     if panel["log"]:
@@ -291,7 +304,24 @@ for panel in panels:
         ax,
         all_values,
         log_scale=panel["log"],
-        margin=0.20,
+        margin=Y_MARGIN,
+    )
+
+    # --------------------------------------------------------
+    # X-axis: include every epoch + margins
+    # --------------------------------------------------------
+
+    # Keep all data visible, including the final observations.
+    xpadding = 150
+
+    ax.set_xlim(
+        0,
+        xmax + xpadding
+    )
+
+    # Uniform 1000-epoch tick intervals
+    ax.set_xticks(
+        np.arange(0, 7001, 1000)
     )
 
     # --------------------------------------------------------
@@ -301,64 +331,55 @@ for panel in panels:
     ax.set_title(
         panel["label"],
         loc="left",
-        pad=4,
+        pad=8,
     )
 
-    ax.set_ylabel(panel["ylabel"])
-
-    # --------------------------------------------------------
-    # Epoch axis
-    # --------------------------------------------------------
-
-    # Include the maximum epoch from the models in this panel.
-    all_epochs = np.concatenate([
-        np.asarray(data[m]["epochs"], dtype=float)
-        for m in model_names
-    ])
-
-    xmin = np.min(all_epochs)
-    xmax = np.max(all_epochs)
-
-    xspan = xmax - xmin
-
-    ax.set_xlim(
-        xmin - 0.025 * xspan,
-        xmax + 0.025 * xspan,
-    )
-
-    ax.xaxis.set_major_locator(
-        MaxNLocator(
-            nbins=7,
-            integer=True,
-        )
+    ax.set_ylabel(
+        panel["ylabel"],
+        labelpad=8,
     )
 
     if panel["epoch_label"]:
-
-        ax.set_xlabel("Epoch")
-
+        ax.set_xlabel("Epoch", labelpad=8)
     else:
-
         ax.set_xlabel("")
-
         ax.tick_params(
             axis="x",
             labelbottom=False,
         )
 
     # --------------------------------------------------------
-    # Axis formatting
+    # Formatting
     # --------------------------------------------------------
 
     pp.configure_axis(ax)
+
+    ax.tick_params(
+        axis="both",
+        direction="out",
+        length=4,
+        width=0.9,
+        pad=5,
+    )
 
     ax.grid(
         True,
         which="both",
         linestyle="--",
         linewidth=0.5,
-        alpha=0.35,
+        alpha=0.30,
     )
+
+    for spine in ax.spines.values():
+        spine.set_linewidth(1.0)
+
+    # Verify the plotted range.
+    print(
+        f"{panel['label']}: "
+        f"epoch range = {xmin:.0f}-{xmax:.0f}, "
+        f"observations = {len(all_epochs)}"
+    )
+
 
 
 # ============================================================
@@ -487,7 +508,7 @@ for model in models:
     print(
         f"{model}: "
         f"{len(epochs)} observations, "
-        f"epoch range {epochs.min()}–{epochs.max()}"
+        f"epoch range {epochs.min()}-{epochs.max()}"
     )
 
 print("\nPanel arrangement:")

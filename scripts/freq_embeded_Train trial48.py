@@ -75,7 +75,7 @@ omega_0 = 30.0  # only used when activation == "sine"
 t_end = 10.0            # final, full target domain
 # t_end_start = 2.0        # training window width at epoch 0
 # curriculum_epochs = 12000  # epoch at which window reaches t_end (then held fixed)
-num_train_points = 2000  # collocation points (resampled uniformly at random each epoch)
+num_train_points = 1000  # collocation points (resampled uniformly at random each epoch)
 num_eval_points = 500
 
 # ===============================================================
@@ -233,7 +233,7 @@ EXPERIMENT = {
     "description":
 "Hyperparameters adopted from Optuna trial #48 (objective value 1.1934e-05): "
 "gelu activation, hidden_dim 256, 2 hidden layers, grad_clip 0.4455, lr 0.019984, "
-"lbfgs_steps 74, lbfgs_history_size 60, num_train_points 2000, "
+"lbfgs_steps 74, lbfgs_history_size 60, num_train_points 1000, "
 "lambda_eq/H/L = 0.6728/0.1443/0.1828 (normalized from w_eq=0.8466, w_H=0.1816, w_L=0.2300).",
 
 
