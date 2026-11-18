@@ -1,4 +1,3 @@
-
 import pickle
 from pathlib import Path
 
@@ -10,6 +9,26 @@ from matplotlib.ticker import MaxNLocator
 
 import plotpinn as pp
 
+
+# ============================================================
+# 0. LATEX FONT SETTINGS
+#    Placed right after the plotpinn import so that these
+#    settings override anything plotpinn sets on import.
+# ============================================================
+
+plt.rcParams.update({
+    "text.usetex": True,
+    "font.family": "serif",
+    "font.serif": ["Computer Modern Roman"],
+    "text.latex.preamble": r"\usepackage{amsmath}",
+    "axes.unicode_minus": True,   # real minus signs on tick labels / exponents
+})
+
+plt.rcParams.update({
+    "pgf.texsystem": "pdflatex",
+    "pgf.rcfonts": False,
+    "pgf.preamble": r"\usepackage{amsmath}",
+})
 
 # ============================================================
 # 1. PATHS AND EXISTING DATA
@@ -166,7 +185,7 @@ panels = [
         "models": ["Model A", "Model B"],
         "train_key": "train_accuracies",
         "test_key": "test_accuracies",
-        "ylabel": "Accuracy (%)",
+        "ylabel": r"Accuracy (\%)",   # escaped % because usetex=True
         "label": "(b)",
         "log": False,
         "epoch_label": False,
@@ -186,14 +205,12 @@ panels = [
         "models": ["Model C", "Model D"],
         "train_key": "train_accuracies",
         "test_key": "test_accuracies",
-        "ylabel": "Accuracy (%)",
+        "ylabel": r"Accuracy (\%)",   # escaped % because usetex=True
         "label": "(d)",
         "log": False,
         "epoch_label": True,
     },
 ]
-
-
 
 
 # ============================================================
@@ -312,10 +329,12 @@ for panel in panels:
     # --------------------------------------------------------
 
     # Keep all data visible, including the final observations.
+    # Small left gap so the 0 tick is detached from the y-axis.
+    x_left_gap = 100
     xpadding = 150
 
     ax.set_xlim(
-        0,
+        -x_left_gap,
         xmax + xpadding
     )
 
@@ -379,7 +398,6 @@ for panel in panels:
         f"epoch range = {xmin:.0f}-{xmax:.0f}, "
         f"observations = {len(all_epochs)}"
     )
-
 
 
 # ============================================================
@@ -460,17 +478,16 @@ pdf_path = FIG_DIR / "loss_accuracy_grid.pdf"
 pickle_path = (
     PICKLE_DIR / "loss_accuracy_grid.fig.pickle"
 )
-
+print({k: plt.rcParams[k] for k in
+       ["text.usetex", "font.family", "font.serif",
+        "axes.unicode_minus", "axes.formatter.use_mathtext"]})
 fig.savefig(
     png_path,
     dpi=300,
     bbox_inches="tight",
 )
 
-fig.savefig(
-    pdf_path,
-    bbox_inches="tight",
-)
+fig.savefig(pdf_path, bbox_inches="tight", backend="pgf")
 
 with open(pickle_path, "wb") as f:
 

@@ -1,3 +1,8 @@
+import time as _time
+from datetime import datetime as _datetime
+_script_t0 = _time.perf_counter()
+_script_start_wall = _datetime.now()
+
 from pathlib import Path
 import sys
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -13,7 +18,7 @@ import matplotlib.pyplot as plt
 matplotlib.use("Agg")
 from src import diagnostics
 from src.em_scheme import energy_momentum_solver
-from src.plot import *
+from src.plotpinn import *
 from src.experiment_logger import append_experiment_log
 
 
@@ -39,21 +44,21 @@ torch.set_default_dtype(torch.float64)
 
 # Training
 num_epochs = 7000
-learning_rate = 0.019984451924452872
+learning_rate = 0.0016181314918516
 
-grad_clip_max_norm = 0.44552898718513273
+grad_clip_max_norm = 0.17775404822220572
 # L-BFGS refinement (stage 2, starts from the best Adam checkpoint)
-lbfgs_steps = 74
+lbfgs_steps = 119
 lbfgs_max_iter = 300
-lbfgs_history_size = 60
+lbfgs_history_size = 30
 # Loss weights
-# Adopted from Optuna trial #48 (w_eq=0.8466207775944188,
-# w_H=0.18162705454898123, w_L=0.2300180323295857), normalized to sum to 1.
-lambda_eq = 0.6728472904643399
-lambda_H = 0.14434712065009744
-lambda_L = 0.18280558888556261
+# Adopted from Optuna trial #12 (w_eq=0.6789408114192163,
+# w_H=0.13632112245502248, w_L=0.40918989465193945), normalized to sum to 1.
+lambda_eq = 0.5544855220939391
+lambda_H = 0.11133236872136208
+lambda_L = 0.3341821091846989
 
-# Network architecture (Optuna trial #48: gelu, 256-wide, 2 hidden layers)
+# Network architecture (Optuna trial #12: gelu, 256-wide, 2 hidden layers)
 activation = "gelu"
 hidden_dim = 256
 n_hidden_layers = 2
@@ -228,13 +233,13 @@ class PINN(nn.Module):
 
 EXPERIMENT = {
 
-    "name": "optuna_trial48_adopted",
+    "name": "optuna_trial12_adopted",
 
     "description":
-"Hyperparameters adopted from Optuna trial #48 (objective value 1.1934e-05): "
-"gelu activation, hidden_dim 256, 2 hidden layers, grad_clip 0.4455, lr 0.019984, "
-"lbfgs_steps 74, lbfgs_history_size 60, num_train_points 1000, "
-"lambda_eq/H/L = 0.6728/0.1443/0.1828 (normalized from w_eq=0.8466, w_H=0.1816, w_L=0.2300).",
+"Hyperparameters adopted from Optuna trial #12 (objective value 2.4205e-05): "
+"gelu activation, hidden_dim 256, 2 hidden layers, grad_clip 0.1778, lr 0.0016181, "
+"lbfgs_steps 119, lbfgs_history_size 30, num_train_points 1000, "
+"lambda_eq/H/L = 0.5545/0.1113/0.3342 (normalized from w_eq=0.6789, w_H=0.1363, w_L=0.4092).",
 
 
     "epochs":num_epochs,
@@ -257,7 +262,7 @@ EXPERIMENT = {
     "num_eval_points": num_eval_points,
    
     "t_max": t_end,
-    "comments": "Adopted from Optuna trial #48 (best trial in the exported table)."
+    "comments": "Adopted from Optuna trial #12 (first long elbow of the best-so-far curve)."
 
 }
 
@@ -1474,6 +1479,78 @@ plot_training_loss_accuracy(
 
    
 )
+# ===============================================================
+# OPTUNA OPTIMIZATION HISTORY
+#
+# Study: freq_input_hard_linear_soft_angular_parametric_pinn
+# Saved in the same experiment folder (output_dir) as the other
+# figures. Only completed trials are plotted (show_pruned=False).
+# ===============================================================
+OPTUNA_DB = (
+    PROJECT_ROOT
+    / "optuna_results_new"
+    / "optuna_freq_input_hard_linear_soft_angular_parametric_pinn.db"
+)
+OPTUNA_STUDY_NAME = None   # None = use the only study stored in the .db file
+ 
+try:
+    import optuna
+ 
+    if not OPTUNA_DB.exists():
+        raise FileNotFoundError(f"Optuna database not found: {OPTUNA_DB}")
+ 
+    optuna_storage = f"sqlite:///{OPTUNA_DB}"
+ 
+    if OPTUNA_STUDY_NAME is None:
+        study_names = [
+            s.study_name
+            for s in optuna.get_all_study_summaries(storage=optuna_storage)
+        ]
+        if len(study_names) != 1:
+            raise ValueError(
+                "Set OPTUNA_STUDY_NAME to one of the studies in the "
+                f"database: {study_names}"
+            )
+        OPTUNA_STUDY_NAME = study_names[0]
+ 
+    optuna_study = optuna.load_study(
+        study_name=OPTUNA_STUDY_NAME,
+        storage=optuna_storage,
+    )
+ 
+    plot_optuna_history(
+        optuna_study,
+        output_dir,
+        direction=optuna_study.direction.name.lower(),  # read from the study
+        show_pruned=False,                              # pruned trials NOT plotted
+    )
+ 
+except Exception as exc:
+    print(f"[warning] Optuna history plot skipped: {exc}")
+ 
+ 
+# plot_conservation_errors_train_test(
+#         t_grid,
+#         train_sweep,
+#         test_sweep,
+#         output_dir,
+# )
+# ===============================================================
+# COMPARISON BOX PLOT
+# Comparison of prediction errors on the training (70%) and
+# testing (30%) spring-constant sets from a single random split.
+# One subplot is shown for each error metric, with an independent
+# logarithmic y-axis for improved readability.
+# ===============================================================
+ 
+ 
+ 
+ 
+# boxplot_stats, boxplot_outliers = plot_train_vs_test_error_boxplot( 
+#     train_sweep,
+#     test_sweep,
+#     output_dir,
+#     )
 
 # plot_conservation_errors_train_test(
 #         t_grid,
@@ -1497,3 +1574,34 @@ plot_training_loss_accuracy(
 #     test_sweep,
 #     output_dir,
 #     )
+
+
+# ===============================================================
+# TOTAL EXECUTION TIME
+# Printed to the console and written to the experiment folder.
+# ===============================================================
+_total_seconds = _time.perf_counter() - _script_t0
+_script_end_wall = _datetime.now()
+_hh, _rem = divmod(int(round(_total_seconds)), 3600)
+_mm, _ss = divmod(_rem, 60)
+_total_hms = f"{_hh:d}:{_mm:02d}:{_ss:02d}"
+
+print("\n===== Execution time =====")
+print(f"Started    : {_script_start_wall:%Y-%m-%d %H:%M:%S}")
+print(f"Finished   : {_script_end_wall:%Y-%m-%d %H:%M:%S}")
+print(f"Total time : {_total_hms} ({_total_seconds:.1f} s)")
+
+try:
+    _time_log_path = os.path.join(str(output_dir), "execution_time.txt")
+    with open(_time_log_path, "w", encoding="utf-8") as _f:
+        _f.write(f"experiment        : {EXPERIMENT['name']}\n")
+        _f.write(f"device            : {device}\n")
+        _f.write(f"adam epochs       : {num_epochs}\n")
+        _f.write(f"lbfgs steps       : {lbfgs_steps}\n")
+        _f.write(f"started           : {_script_start_wall:%Y-%m-%d %H:%M:%S}\n")
+        _f.write(f"finished          : {_script_end_wall:%Y-%m-%d %H:%M:%S}\n")
+        _f.write(f"total_time_hms    : {_total_hms}\n")
+        _f.write(f"total_time_seconds: {_total_seconds:.3f}\n")
+    print(f"Execution time saved to: {_time_log_path}")
+except Exception as exc:
+    print(f"[warning] Could not write execution_time.txt: {exc}")

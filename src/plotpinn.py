@@ -28,6 +28,10 @@ It also automatically
 
 =============================================================
 """
+from pathlib import Path
+import sys
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
 
 import json
 import pickle
@@ -49,15 +53,34 @@ hamiltonian_numpy, angular_momentum_numpy, linear_momentum_numpy
 # Global Plot Style
 # ============================================================
 
+# Font size: the single source of truth for every figure in this module.
+# Titles, axis labels, tick labels and legends all use this one size, so
+# the text is identical in all plots.  Change FONT_SIZE to resize it all.
+FONT_SIZE = 13
+
+TITLE_FS  = FONT_SIZE     # plot titles
+LABEL_FS  = FONT_SIZE     # x / y axis titles
+LEGEND_FS = TITLE_FS     # legends
+TICK_FS   = FONT_SIZE     # tick labels
+
+# Fractional margin added on each side of a linear x-axis (time, trial
+# number, ...) so that no curve or marker touches the frame.
+X_MARGIN = 0.03
+
+
 plt.rcParams.update({
 
-    "font.size":13,
+    "font.size":FONT_SIZE,
 
-    "axes.labelsize":13,
+    "axes.labelsize":LABEL_FS,
 
-    "axes.titlesize":15,
+    "axes.titlesize":TITLE_FS,
 
-    "legend.fontsize":11,
+    "legend.fontsize":LEGEND_FS,
+
+    "xtick.labelsize":TICK_FS,
+
+    "ytick.labelsize":TICK_FS,
 
     "figure.figsize":(8,5),
 
@@ -360,9 +383,9 @@ def plot_training_loss_accuracy(
         label=r"$K_{\mathrm{test}}$",
     )
 
-    axes[0].set_xlabel("Epoch")
-    axes[0].set_ylabel("Loss")
-    axes[0].set_title("(a) Loss versus epoch")
+    axes[0].set_xlabel("Epoch", fontsize=LABEL_FS)
+    axes[0].set_ylabel("Loss", fontsize=LABEL_FS)
+    axes[0].set_title("(a) Loss versus epoch", fontsize=TITLE_FS, pad=10)
 
     axes[0].grid(
         True,
@@ -374,7 +397,7 @@ def plot_training_loss_accuracy(
 
     axes[0].legend(
         frameon=True,
-        fontsize=9,
+        fontsize=LEGEND_FS,
     )
 
     # ========================================================
@@ -398,9 +421,9 @@ def plot_training_loss_accuracy(
         label=r"$K_{\mathrm{test}}$",
     )
 
-    axes[1].set_xlabel("Epoch")
-    axes[1].set_ylabel("Accuracy (%)")
-    axes[1].set_title("(b) Accuracy versus epoch")
+    axes[1].set_xlabel("Epoch", fontsize=LABEL_FS)
+    axes[1].set_ylabel("Accuracy (%)", fontsize=LABEL_FS)
+    axes[1].set_title("(b) Accuracy versus epoch", fontsize=TITLE_FS, pad=10)
 
     # The accuracy axis always spans the full 0-100 % range (and more,
     # if any value falls outside it), with a small margin so that
@@ -429,7 +452,7 @@ def plot_training_loss_accuracy(
 
     axes[1].legend(
         frameon=True,
-        fontsize=9,
+        fontsize=LEGEND_FS,
     )
 
     
@@ -438,11 +461,11 @@ def plot_training_loss_accuracy(
     # Axis limits (all data + margin) and outward ticks
     # ========================================================
 
-    n_ep = len(epochs)
-    ep_pad = max(0.02 * (n_ep - 1), 0.5)
+    # same margin as every other figure (at least half an epoch)
+    ep_lim = _padded_limits(epochs, pad_fraction=X_MARGIN, min_pad=0.5)
 
     for ax_i in axes:
-        ax_i.set_xlim(epochs[0] - ep_pad, epochs[-1] + ep_pad)
+        ax_i.set_xlim(*ep_lim)
         _style_linear_axis(ax_i)
 
     _style_log_axis(axes[0])
@@ -714,7 +737,21 @@ def _style_linear_axis(ax):
     ax.tick_params(axis="both", which="minor",
                    direction="out", length=3, width=0.8)
 
+def _powers_of_ten_ticks(ax, n_decades=2):
+    """Linear y-axis whose ticks sit only at 0 and at powers of ten,
+    labelled 0, 10^-3, 10^-2, ...  The axis itself stays linear."""
+    lo, hi = ax.get_ylim()
+    k_top = int(np.floor(np.log10(hi)))
+    ticks = [0.0] + [10.0 ** k
+                     for k in range(k_top - n_decades + 1, k_top + 1)]
+    ticks = [t for t in ticks if lo <= t <= hi]
 
+    ax.set_yticks(ticks)
+    ax.set_yticklabels(
+        ["0" if t == 0 else rf"$10^{{{int(round(np.log10(t)))}}}$"
+         for t in ticks]
+    )
+    
 def _style_log_axis(ax, ylim=None):
     """Log y-axis with outward major/minor ticks and a light grid."""
 
@@ -739,6 +776,61 @@ def _style_log_axis(ax, ylim=None):
     ax.set_axisbelow(True)
 
 
+def _legend_inside(fig, ax, handles, ncol=1, step_decades=0.5, max_steps=6):
+    """Legend INSIDE the axes frame, in the title font size (LEGEND_FS),
+    placed so that it covers no data point.
+ 
+    The four corners are tried in turn.  If every corner would cover a
+    curve, the upper y-limit is raised step by step (`step_decades` on a
+    log axis) until the upper-right corner is free, so the legend always
+    sits in empty space and no curve is hidden or cut."""
+ 
+    def covered(leg):
+        fig.canvas.draw()
+        bb = leg.get_window_extent().expanded(1.03, 1.08)
+ 
+        for ln in ax.lines:
+            xy = np.asarray(ln.get_xydata(), dtype=float)
+            xy = xy[np.isfinite(xy).all(axis=1)]
+            if ax.get_yscale() == "log":
+                xy = xy[xy[:, 1] > 0.0]
+            if xy.size == 0:
+                continue
+            px = ax.transData.transform(xy)
+            if np.any((px[:, 0] >= bb.x0) & (px[:, 0] <= bb.x1) &
+                      (px[:, 1] >= bb.y0) & (px[:, 1] <= bb.y1)):
+                return True
+        return False
+ 
+    def make(loc):
+        return ax.legend(handles=handles, loc=loc, ncol=ncol,
+                         frameon=True, fontsize=LEGEND_FS)
+ 
+    leg = None
+ 
+    for loc in ("upper right", "upper left", "lower right", "lower left"):
+        if leg is not None:
+            leg.remove()
+        leg = make(loc)
+        if not covered(leg):
+            return leg
+ 
+    # no free corner: make room above the curves
+    leg.remove()
+    leg = make("upper right")
+ 
+    for _ in range(max_steps):
+        if not covered(leg):
+            break
+        lo, hi = ax.get_ylim()
+        if ax.get_yscale() == "log":
+            ax.set_ylim(lo, hi * 10.0 ** step_decades)
+        else:
+            ax.set_ylim(lo, hi + 0.15 * (hi - lo))
+ 
+    return leg
+
+ 
 def _require_distinct_colors(colors, where):
     """Raise if two curves in the same plot share a colour."""
 
@@ -769,8 +861,8 @@ def _summary_stats(arr):
 #
 # Figure 1 : last_k_diagnostics
 #
-#   (a) ONE axes, three curves versus time, for the last training
-#       value k = k_values[-1]:
+#   (a) ONE axes, three curves versus time, for the last test
+#       value k = test_k_values[-1]:
 #           - solution residual        ||z_PINN - z_EM||_2
 #           - Hamiltonian error        |H(t) - H(0)|
 #           - angular-momentum error   |L(t) - L(0)|
@@ -788,6 +880,35 @@ def _summary_stats(arr):
 #       Hamiltonian, angular momentum, linear momentum.
 # ============================================================
 
+def _last_test_k(test_sweep, test_k_values=None):
+    """Value of k belonging to test_sweep["z_pinn"][-1] / ["z_em"][-1].
+
+    The k values are taken from `test_k_values` if given, otherwise from
+    test_sweep["k_values"].  Nothing is guessed: if neither is available,
+    or their length does not match the sweep, an error is raised so that
+    the wrong k can never be printed silently."""
+
+    if test_k_values is None and "k_values" in test_sweep:
+        test_k_values = test_sweep["k_values"]
+
+    if test_k_values is None:
+        raise ValueError(
+            "plot_k_diagnostics: the K_test values are needed to label the "
+            "last test k.  Pass test_k_values=<the k array used to build "
+            "test_sweep>, or store it as test_sweep['k_values']."
+        )
+
+    k_test = np.asarray(test_k_values, dtype=float).ravel()
+
+    if k_test.size != len(test_sweep["z_pinn"]):
+        raise ValueError(
+            f"plot_k_diagnostics: {k_test.size} test k value(s) given, but "
+            f"test_sweep holds {len(test_sweep['z_pinn'])} trajectories."
+        )
+
+    return float(k_test[-1])
+
+
 def plot_k_diagnostics(
         t_grid,
         train_sweep,
@@ -795,23 +916,31 @@ def plot_k_diagnostics(
         k_values,
         output_dir,
         box_yscale="linear",
+        test_k_values=None,
 ):
     """
     box_yscale : {"log", "linear"}
         y-axis scale of the box plot in panel (b).  The attached code
         used "log"; pass "linear" for a linear axis.
+
+    test_k_values : array
+        The K_test values, in the same order as test_sweep["z_pinn"]
+        (or store them as test_sweep["k_values"]).  The time-series
+        panel and the González figure use the LAST of them.
+        train_sweep and k_values are no longer used (kept so that
+        existing calls do not break).
     """
 
     # --------------------------------------------------------
-    # Last training k - used for the time-series panel
+    # Last TEST k - used for the time-series panel
     # --------------------------------------------------------
 
-    k_val = float(k_values[-1])
+    k_val = _last_test_k(test_sweep, test_k_values)
 
     t_grid = np.asarray(t_grid, dtype=float)
 
-    z_pinn = train_sweep["z_pinn"][-1]
-    z_em   = train_sweep["z_em"][-1]
+    z_pinn = test_sweep["z_pinn"][-1]
+    z_em   = test_sweep["z_em"][-1]
 
     # Solution residual
     sol_residual = np.linalg.norm(z_pinn - z_em, axis=1)
@@ -904,8 +1033,8 @@ def plot_k_diagnostics(
 
     t_span = t_grid[-1] - t_grid[0]
     ax_ts.set_xlim(
-        t_grid[0] - 0.02 * t_span,
-        t_grid[-1] + 0.02 * t_span,
+        t_grid[0] - X_MARGIN * t_span,
+        t_grid[-1] + X_MARGIN * t_span,
     )
 
     _style_log_axis(ax_ts)
@@ -915,11 +1044,11 @@ def plot_k_diagnostics(
         floor=LOG_FLOOR,
     )
 
-    ax_ts.set_xlabel("Time")
-    ax_ts.set_ylabel("Error")
+    ax_ts.set_xlabel("Time", fontsize=LABEL_FS)
+    ax_ts.set_ylabel("Error", fontsize=LABEL_FS)
     ax_ts.set_title(
-        rf"(a) Errors versus time at $K_{{\mathrm{{train}}}}$",
-        fontsize=14,
+        rf"(a) Errors versus time at  $K_{{\mathrm{{test}}}}={k_val:.4f}$",
+        fontsize=TITLE_FS,
         pad=10,
     )
 
@@ -1001,7 +1130,7 @@ def plot_k_diagnostics(
     ax_box.set_xticks(positions)
     ax_box.set_xticklabels(
         [label for _, _, label in box_series],
-        fontsize=11,
+        fontsize=TICK_FS,
     )
 
     if box_yscale == "log":
@@ -1020,43 +1149,42 @@ def plot_k_diagnostics(
         all_box = np.concatenate(box_data) if box_data else np.array([])
 
         ax_box.set_yscale("linear")
-        ax_box.yaxis.set_major_formatter(FuncFormatter(_sci_notation))
         _style_linear_axis(ax_box)
         adjust_axis_limits(
             ax_box, all_box,
             axis="y", is_log_scale=False, max_steps=1, headroom=0.1,
             min_limit=0.0,
         )
+
+        # Margin below zero as well: a box or whisker that starts near 0
+        # must not sit on (collapse onto) the x-axis.
+        lo_y, hi_y = ax_box.get_ylim()
+        ax_box.set_ylim(lo_y - X_MARGIN * (hi_y - lo_y), hi_y)
+
+        # Ticks only at 0 and powers of ten (must come after set_ylim)
+        _powers_of_ten_ticks(ax_box, n_decades=2)
+
         ax_box.grid(True, linestyle="--", linewidth=0.5, alpha=0.35)
         ax_box.set_axisbelow(True)
 
     # ax_box.set_ylabel(r"Error per test $k$")
     ax_box.set_title(
-        rf"(b) Generalization over $K_{{\mathrm{{test}}}}$ )",
-        fontsize=14,
+        rf"(b) Generalization over $K_{{\mathrm{{test}}}}$",
+        fontsize=TITLE_FS,
         pad=10,
     )
 
     # --------------------------------------------------------
     # One legend for the whole figure (colours are shared)
     # --------------------------------------------------------
+    ts_handles = [
+        Line2D([0], [0], color=color, linestyle=linestyle,
+               linewidth=2.0, label=label)
+        for _, color, linestyle, label in time_series
+    ]
 
-    # legend_handles = [
-    #     Line2D([0], [0], color=color, linestyle=linestyle,
-    #            linewidth=2.0, label=label)
-    #     for _, color, linestyle, label in time_series
-    # ]
-
-    # if ts_any_cut:
-    #     legend_handles.append(_cutoff_legend_handle())
-
-    # fig.legend(
-    #     handles=legend_handles,
-    #     loc="outside lower center",
-    #     ncol=len(legend_handles),
-    #     frameon=True,
-    #     fontsize=12,
-    # )
+    # inside the axes of panel (a), title font size, covers no curve
+    _legend_inside(fig, ax_ts, ts_handles)
 
     save_figure(
         fig,
@@ -1113,7 +1241,12 @@ def plot_k_diagnostics(
 
     for y, color, linestyle, label in em_series:
 
-        y_plot, cut = _floor_series(y, keep_zeros=True, name=label)
+        # The error at the initial time is zero by definition: it is
+        # neither drawn nor cut off, so it cannot pull the log y-axis
+        # down to the floor.  Later samples keep the cut-off markers.
+        y0 = np.array(y, dtype=float)
+        y0[0] = np.nan
+        y_plot, cut = _floor_series(y0, keep_zeros=True, name=label)
 
         ax_em.plot(
             t_grid,
@@ -1129,8 +1262,8 @@ def plot_k_diagnostics(
         plotted_em.append(y_plot)
 
     ax_em.set_xlim(
-        t_grid[0] - 0.02 * t_span,
-        t_grid[-1] + 0.02 * t_span,
+        t_grid[0] - X_MARGIN * t_span,
+        t_grid[-1] + X_MARGIN * t_span,
     )
 
     _style_log_axis(ax_em)
@@ -1140,8 +1273,8 @@ def plot_k_diagnostics(
         floor=LOG_FLOOR,
     )
 
-    ax_em.set_xlabel("Time")
-    ax_em.set_ylabel("Conservation error")
+    ax_em.set_xlabel("Time", fontsize=LABEL_FS)
+    ax_em.set_ylabel("Conservation error", fontsize=LABEL_FS)
 
     em_handles = [
         Line2D([0], [0], color=color, linestyle=linestyle,
@@ -1152,13 +1285,8 @@ def plot_k_diagnostics(
     # if em_any_cut:
     #     em_handles.append(_cutoff_legend_handle())
 
-    fig_em.legend(
-        handles=em_handles,
-        loc="outside lower center",
-        ncol=2 if len(em_handles) > 3 else 3,
-        frameon=True,
-        fontsize=12,
-    )
+    # inside the axes, title font size, covers no curve
+    _legend_inside(fig_em, ax_em, em_handles)
 
     save_figure(
         fig_em,
@@ -1204,6 +1332,22 @@ def plot_optuna_history(
  
     completed = df[df["state"] == "COMPLETE"].sort_values("number")
     pruned = df[df["state"] == "PRUNED"].sort_values("number")
+
+    # A pruned trial has no final value: use the last value it reported,
+    # so that every trial that has an error value is shown.
+    last_reported = {
+        t.number: t.intermediate_values[max(t.intermediate_values)]
+        for t in study.get_trials(deepcopy=False)
+        if t.state.name == "PRUNED" and t.intermediate_values
+    }
+    pruned = pruned.copy()
+    pruned["value"] = pruned["number"].map(last_reported)
+
+    n_no_value = int(pruned["value"].isna().sum())
+    if n_no_value:
+        print(f"[plot] optuna history: {n_no_value} pruned trial(s) "
+              f"reported no value and cannot be shown.")
+    pruned = pruned.dropna(subset=["value"])
  
     trial_nums = completed["number"].to_numpy()
     values = completed["value"].to_numpy()
@@ -1268,19 +1412,19 @@ def plot_optuna_history(
         )
 
     ax.set_yscale("log")
-    ax.set_xlabel("Trial number")
-    ax.set_ylabel("Objective value")
-    ax.set_title("Optuna optimization history")
+    ax.set_xlabel("Trial number", fontsize=LABEL_FS)
+    ax.set_ylabel("Objective value", fontsize=LABEL_FS)
+    ax.set_title("Optuna optimization history", fontsize=TITLE_FS, pad=10)
  
     configure_axis(ax, tick_direction="out")
 
-    # Axis limits: every plotted value plus a margin on both axes
+    # Axis limits: y from the plotted values only; x from ALL trials
+    # (completed + pruned), so the axis always covers every trial number
     y_arrays = [values, running_best]
-    x_all = [trial_nums]
+    x_all = [df["number"].to_numpy()]
 
     if show_pruned and not pruned.empty:
         y_arrays.append(pruned["value"].to_numpy())
-        x_all.append(pruned["number"].to_numpy())
 
     adjust_axis_limits(
         ax,
@@ -1288,12 +1432,27 @@ def plot_optuna_history(
         axis="y", is_log_scale=True, max_steps=1, headroom=0.1,
     )
 
-    x_lim = _padded_limits(np.concatenate(x_all),
-                           pad_fraction=0.03, min_pad=1.0)
-    if x_lim is not None:
-        ax.set_xlim(*x_lim)
+    # x_lim = _padded_limits(np.concatenate(x_all),
+    #                        pad_fraction=X_MARGIN, min_pad=1.0)
+    # if x_lim is not None:
+    #     ax.set_xlim(*x_lim)
 
-    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    # ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    x_nums = np.concatenate(x_all)
+    x_lim = _padded_limits(x_nums, pad_fraction=X_MARGIN, min_pad=1.0)
+
+    # "Nice" integer ticks that cover the whole data range, so the final
+    # tick lies at or beyond the last trial (e.g. 0, 20, ..., 100).
+    x_ticks = MaxNLocator(
+        nbins=7, integer=True, steps=[1, 2, 5, 10],
+    ).tick_values(x_nums.min(), x_nums.max())
+    x_ticks = x_ticks[x_ticks >= 0]
+
+    ax.set_xticks(x_ticks)
+
+    # Set limits after the ticks, and make sure the last tick is inside them
+    if x_lim is not None:
+        ax.set_xlim(x_lim[0], max(x_lim[1], x_ticks[-1] + 1.0))
  
     ax.grid(
         True,
@@ -1304,7 +1463,7 @@ def plot_optuna_history(
     )
  
     ax.legend(
-        fontsize=9,
+        fontsize=LEGEND_FS,
         frameon=True,
     )
  
