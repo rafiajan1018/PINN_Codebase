@@ -208,29 +208,29 @@ def grad_state(state, t):
 #     if state.shape[0] > 2:
 #         deriv[1:-1] = ds[1:] / dt[1:].unsqueeze(1)
 #     return deriv
-def finite_diff_state_derivative(state, t):
-    """
-    Central-difference estimate of d(state)/dt along dim 0.
+# def finite_diff_state_derivative(state, t):
+#     """
+#     Central-difference estimate of d(state)/dt along dim 0.
  
-    Assumes every row of `state` was evaluated at the SAME k and rows
-    are ordered by strictly increasing t. Do NOT call this on a batch
-    where k varies across rows (use grad_state for that -- autograd
-    differentiates each sample independently, so it's unaffected by
-    other samples in the batch having a different k).
-    """
-    t = t.squeeze(-1)
-    deriv = torch.empty_like(state)
+#     Assumes every row of `state` was evaluated at the SAME k and rows
+#     are ordered by strictly increasing t. Do NOT call this on a batch
+#     where k varies across rows (use grad_state for that -- autograd
+#     differentiates each sample independently, so it's unaffected by
+#     other samples in the batch having a different k).
+#     """
+#     t = t.squeeze(-1)
+#     deriv = torch.empty_like(state)
  
-    # Boundary points: one-sided differences (no interior neighbor)
-    deriv[0] = (state[1] - state[0]) / (t[1] - t[0])
-    deriv[-1] = (state[-1] - state[-2]) / (t[-1] - t[-2])
+#     # Boundary points: one-sided differences (no interior neighbor)
+#     deriv[0] = (state[1] - state[0]) / (t[1] - t[0])
+#     deriv[-1] = (state[-1] - state[-2]) / (t[-1] - t[-2])
  
-    # Interior points: true central difference
-    if state.shape[0] > 2:
-        dt_central = (t[2:] - t[:-2]).unsqueeze(1)            # t[i+1] - t[i-1]
-        deriv[1:-1] = (state[2:] - state[:-2]) / dt_central   # state[i+1] - state[i-1]
+#     # Interior points: true central difference
+#     if state.shape[0] > 2:
+#         dt_central = (t[2:] - t[:-2]).unsqueeze(1)            # t[i+1] - t[i-1]
+#         deriv[1:-1] = (state[2:] - state[:-2]) / dt_central   # state[i+1] - state[i-1]
  
-    return deriv
+#     return deriv
  
 def rhs_numpy(t, y, k):
     q1 = y[:2]
