@@ -12,13 +12,13 @@ import matplotlib.pyplot as plt
 
 matplotlib.use("Agg")
 from src import diagnostics
-from src.triatomic_em_scheme import energy_momentum_solver
+from src.tri_em_scalar_r0 import energy_momentum_solver
 from src.plotpinn_triatomic import *
 from src.experiment_logger import append_experiment_log
 
 
 
-from src.triatomic_mechanics import (
+from src.tri_mech_scalar_r0 import (
 hamiltonian_torch,
     hamiltonian_numpy,
     linear_momentum_torch,
@@ -39,25 +39,27 @@ torch.set_default_dtype(torch.float64)
 
 # Training
 num_epochs = 7000
-learning_rate = 0.0062411
+learning_rate = 0.0015306
 
-grad_clip_max_norm = 2.7957
+grad_clip_max_norm = 3.1495
 # L-BFGS refinement (stage 2, starts from the best Adam checkpoint)
-lbfgs_steps = 39
+lbfgs_steps = 80
 lbfgs_max_iter = 300
-lbfgs_history_size = 62
-# Loss weights
-# Adopted from Optuna trial #48 (w_eq=0.8466207775944188,
-# w_H=0.18162705454898123, w_L=0.2300180323295857), normalized to sum to 1.
-lambda_eq = 0.3971
-lambda_H = 0.3299
-lambda_L = 0.2730 # L is conserved by the radial bond potential; set to 0.0 to drop this term
+lbfgs_history_size = 66
+#  Loss weights
+# Adopted from Optuna trial #37 (w_eq=0.8515860635743397,
+# w_H=0.7336043720786052, w_L=0.37750769019816344), normalized to sum to 1.
+lambda_eq = 0.4339
+lambda_H = 0.3738
+lambda_L = 0.1923 # L is conserved by the radial bond potential; set to 0.0 to drop this term
 
-# Network architecture (Optuna trial #48: gelu, 256-wide, 2 hidden layers)
+
+# Network architecture (Optuna trial #37: gelu, 256-wide, 3 hidden layers)
 activation = "gelu"
 hidden_dim = 256
-n_hidden_layers = 2
+n_hidden_layers = 3
 omega_0 = 30.0  # only used when activation == "sine"
+
 
 
 # Causal weighting (Wang et al.) - forces early times to be fit
@@ -218,13 +220,13 @@ class PINN(nn.Module):
 
 EXPERIMENT = {
 
-    "name": "triatomic_trial48_adopted",
+    "name": "triatomic_trial37_adopted",
 
     "description":
-"Hyperparameters adopted from Optuna trial #48 (objective value 1.1934e-05): "
-"gelu activation, hidden_dim 256, 2 hidden layers, grad_clip 0.4455, lr 0.019984, "
-"lbfgs_steps 74, lbfgs_history_size 60, num_train_points 2000, "
-"lambda_eq/H/L = 0.6728/0.1443/0.1828 (normalized from w_eq=0.8466, w_H=0.1816, w_L=0.2300).",
+"Hyperparameters adopted from Optuna trial #37 (objective value 1.3484e-05): "
+"gelu activation, hidden_dim 256, 3 hidden layers, grad_clip 3.1495, lr 0.0015306, "
+"lbfgs_steps 80, lbfgs_history_size 66, num_train_points 1000, "
+"lambda_eq/H/L = 0.4339/0.3738/0.1923 (normalized from w_eq=0.8516, w_H=0.7336, w_L=0.3775).",
 
 
     "epochs":num_epochs,
@@ -247,11 +249,11 @@ EXPERIMENT = {
     "num_eval_points": num_eval_points,
    
     "t_max": t_end,
-    "comments": "Hyperparameters from Optuna trial #48 of the old two-particle problem; re-tune with Optuna for the triatomic chain.",
+    "comments": "Hyperparameters from Optuna trial #37 of the triatomic frequency-embedded study (best of the completed trials).",
     "masses": [M_OUTER, M_CENTER, M_OUTER],
     "alpha": ALPHA,
     "beta": BETA,
-    "r0": R0.tolist(),
+    "r0": float(R0),
     "em_reference": "Gonzalez, radial discrete gradient, 15 substeps",
 
 }
@@ -712,7 +714,7 @@ def get_pinn_and_em(k_values):
  
         key = float(k_val)
         if key not in _em_solution_cache:
-            _em_solution_cache[key] = energy_momentum_solver(y0, t_grid, key, m=M_OUTER, M=M_CENTER, r0=R0, alpha=ALPHA, beta=BETA, substeps=15, scheme="bond")
+            _em_solution_cache[key] = energy_momentum_solver(y0, t_grid, key, m=M_OUTER, M=M_CENTER, r0=R0, alpha=ALPHA, beta=BETA, substeps=15,)
         z_em_all[i] = _em_solution_cache[key]
  
     return z_pinn_all, z_em_all

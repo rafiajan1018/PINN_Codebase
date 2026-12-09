@@ -46,7 +46,7 @@ from matplotlib.gridspec import GridSpec
 from matplotlib.ticker import FuncFormatter
 from matplotlib.ticker import LogLocator, NullFormatter, MaxNLocator
 from matplotlib.colors import to_rgba, to_hex
-from src.triatomic_mechanics import (
+from src.tri_mech_scalar_r0 import (
     hamiltonian_numpy, angular_momentum_numpy, linear_momentum_numpy,
     M_OUTER, M_CENTER, ALPHA, BETA
 )
@@ -954,8 +954,10 @@ def plot_k_diagnostics(
     H_err_pinn = np.abs(H_pinn - H_pinn[0])
     H_err_em   = np.abs(H_em - H_em[0])
 
-    # Angular-momentum conservation error (L is conserved by the radial
-    # bond potential).
+    # Angular-momentum error |L(t) - L(0)|.  L = sum_i q_i x p_i is conserved
+    # by the radial bond potential (each bond force is parallel to its bond
+    # vector, so the net torque vanishes; r0 is a scalar rest length and does
+    # not break rotational symmetry).
     L_pinn = angular_momentum_numpy(z_pinn)
     L_em   = angular_momentum_numpy(z_em)
 
