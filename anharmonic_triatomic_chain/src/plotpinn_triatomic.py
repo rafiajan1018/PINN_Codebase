@@ -30,8 +30,6 @@ It also automatically
 """
 from pathlib import Path
 import sys
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
 
 import json
 import pickle
@@ -246,7 +244,7 @@ def save_figure(fig,
 
 def create_experiment_folder(experiment):
      
-    project_root = Path(__file__).resolve().parent.parent
+    project_root = Path(__file__).resolve().parent.parent.parent
     results = project_root / "results"
     results.mkdir(exist_ok=True)
 
