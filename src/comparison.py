@@ -335,12 +335,12 @@ for panel in panels:
 
     ax.set_xlim(
         -x_left_gap,
-        xmax + xpadding
+        max(xmax, 8000) + xpadding
     )
 
     # Uniform 1000-epoch tick intervals
     ax.set_xticks(
-        np.arange(0, 7001, 1000)
+        np.arange(0, 8001, 1000)
     )
 
     # --------------------------------------------------------

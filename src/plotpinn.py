@@ -1,6 +1,6 @@
 """
 =============================================================
-plot.py
+plotpinn.py
 
 Reusable plotting utilities for Hamiltonian PINNs
 
@@ -30,27 +30,65 @@ It also automatically
 """
 from pathlib import Path
 import sys
+"""
+=============================================================
+plotpinn.py
+
+Reusable plotting utilities for Hamiltonian PINNs
+
+Author : Rafia Jan
+
+Description
+-----------
+This module provides reusable plotting functions for
+
+    • Training history (loss and accuracy)
+    • Last-k diagnostics (errors versus time + box plots)
+    • Gonzalez EM conservation errors
+    • Optuna optimization history
+
+It also automatically
+
+    • creates experiment folders
+    • writes experiment descriptions
+    • saves configuration
+    • saves figures
+    • saves plotting data
+
+Replotting
+----------
+Every figure is drawn from a plain dictionary of numbers
+(figure_data).  That dictionary is what save_figure stores in
+<experiment>/data/<name>.data.pickle.  replot_from_saved() reads
+those files and redraws the figures with the CURRENT code in this
+module (legend, template, colours, ...) without rerunning training
+or evaluation, and without touching the data pickles.
+
+=============================================================
+"""
+from pathlib import Path
+import sys
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import json
 import pickle
-from pathlib import Path
 from datetime import datetime
 
-from matplotlib.lines import Line2D
 import numpy as np
 import matplotlib.pyplot as plt
 
-from matplotlib.gridspec import GridSpec
-from matplotlib.ticker import FuncFormatter
+from matplotlib.lines import Line2D
 from matplotlib.ticker import LogLocator, NullFormatter, MaxNLocator
 from matplotlib.colors import to_rgba, to_hex
-from src.mechanics import (
-hamiltonian_numpy, angular_momentum_numpy, linear_momentum_numpy
-)
+
+# NOTE: src.mechanics is imported lazily inside _k_diagnostics_data, the
+# only place that needs it.  Replotting from saved data therefore does
+# not require the model code to be importable.
+
+
 # ============================================================
-# Global Plot Style
+# Global Plot Style  (template: edit here to restyle every figure)
 # ============================================================
 
 # Font size: the single source of truth for every figure in this module.
@@ -60,35 +98,51 @@ FONT_SIZE = 13
 
 TITLE_FS  = FONT_SIZE     # plot titles
 LABEL_FS  = FONT_SIZE     # x / y axis titles
-LEGEND_FS = TITLE_FS     # legends
+LEGEND_FS = TITLE_FS      # legends
 TICK_FS   = FONT_SIZE     # tick labels
 
 # Fractional margin added on each side of a linear x-axis (time, trial
 # number, ...) so that no curve or marker touches the frame.
 X_MARGIN = 0.03
 
+# Legend settings (used by every legend in this module)
+LEGEND_FRAME = True
+# Corners tried in turn by _legend_inside; the first one that covers no
+# data is used.  Reorder or shorten to change the preference.
+LEGEND_LOCS = ("upper right", "upper left", "lower right", "lower left")
 
+# Training-history figure.  Both curves use the colour of Model D in the
+# architecture-comparison figure; they are told apart by line style:
+#   training : solid line
+#   testing  : dashed line with open circles
+# To use the K_train / K_test notation of the text instead, set
+#   TRAIN_LABEL = r"$K_{\mathrm{train}}$"
+#   TEST_LABEL  = r"$K_{\mathrm{test}}$"
+TRAIN_LABEL = "Training"
+TEST_LABEL  = "Testing"
+
+# Approximate number of open circles per testing curve (markers are
+# spaced evenly with markevery).
+N_TEST_MARKERS = 25
+
+ACC_YLIM       = (-20, 105)             # None = automatic
+ACC_YTICKS     = np.arange(0, 101, 20)
+LOSS_YLIM      = None                   # e.g. (1e-4, 1e1) to zoom like the manuscript
+EPOCH_AXIS_MAX = 8000                   # x-axis always reaches this epoch; None = data only
 plt.rcParams.update({
 
-    "font.size":FONT_SIZE,
+    "font.size": FONT_SIZE,
+    "axes.labelsize": LABEL_FS,
+    "axes.titlesize": TITLE_FS,
+    "legend.fontsize": LEGEND_FS,
+    "xtick.labelsize": TICK_FS,
+    "ytick.labelsize": TICK_FS,
 
-    "axes.labelsize":LABEL_FS,
+    "figure.figsize": (8, 5),
+    "figure.dpi": 150,
+    "savefig.dpi": 300,
 
-    "axes.titlesize":TITLE_FS,
-
-    "legend.fontsize":LEGEND_FS,
-
-    "xtick.labelsize":TICK_FS,
-
-    "ytick.labelsize":TICK_FS,
-
-    "figure.figsize":(8,5),
-
-    "figure.dpi":150,
-
-    "savefig.dpi":300,
-     
-    "lines.linewidth": 1.5, 
+    "lines.linewidth": 1.5,
 
     "font.family": "serif",     # switch to "sans-serif" if your venue requires it
 
@@ -124,14 +178,19 @@ TEST_COLOR  = "#CC79A7"   # Reddish purple
 
 BEST_COLOR  = "#E69F00"   # Orange: best Optuna trial
 
+# Colour of Model D in the architecture-comparison figure (Okabe-Ito
+# reddish purple).  Change this one line if Model D uses another colour.
+MODEL_D_COLOR = "#CC79A7"
+
 # One colour per physical quantity (Okabe-Ito subset + black), chosen by
 # maximizing the smallest CIELAB distance between curves under normal
 # vision, protanopia, deuteranopia and tritanopia (worst case DeltaE ~57).
-# Used consistently in the diagnostics and González figures.
+# Used consistently in the diagnostics and Gonzalez figures.
 COLOR_RES = "#D55E00"     # Solution residual   (vermillion)
 COLOR_H   = "#0072B2"     # Hamiltonian error   (blue)
 COLOR_L   = "#000000"     # Angular momentum    (black)
 COLOR_P   = "#E69F00"     # Linear momentum     (orange)
+
 
 # ============================================================
 # Plot Utilities
@@ -179,19 +238,25 @@ def save_data(data, filename):
 def save_figure(fig,
                 output_dir,
                 figure_name,
-                figure_data=None):
+                figure_data=None,
+                write_data=True):
+    """
+    Save a figure as PNG, PDF and pickled matplotlib figure.
+
+    write_data : bool
+        If True (default) and figure_data is given, the numerical data
+        are written to <output_dir>/data/<figure_name>.data.pickle.
+        Replotting passes False, so existing data files are never
+        touched.
+    """
+
+    output_dir = Path(output_dir)
 
     figures_dir = output_dir/"figures"
-
     pickle_dir = output_dir/"figures_pickle"
 
-    data_dir = output_dir/"data"
-
-    figures_dir.mkdir(exist_ok=True)
-
-    pickle_dir.mkdir(exist_ok=True)
-
-    data_dir.mkdir(exist_ok=True)
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    pickle_dir.mkdir(parents=True, exist_ok=True)
 
     fig.savefig(
         figures_dir/f"{figure_name}.png",
@@ -209,7 +274,10 @@ def save_figure(fig,
         pickle_dir/f"{figure_name}.fig.pickle"
     )
 
-    if figure_data is not None:
+    if figure_data is not None and write_data:
+
+        data_dir = output_dir/"data"
+        data_dir.mkdir(parents=True, exist_ok=True)
 
         save_data(
             figure_data,
@@ -218,12 +286,13 @@ def save_figure(fig,
 
     plt.close(fig)
 
-    # ============================================================
+
+# ============================================================
 # Experiment Management
 # ============================================================
 
 def create_experiment_folder(experiment):
-     
+
     project_root = Path(__file__).resolve().parent.parent
     results = project_root / "results"
     results.mkdir(exist_ok=True)
@@ -282,248 +351,103 @@ def save_config(output_dir,
         )
 
 
-    
-
-
- 
 # ============================================================
 # Statistics helper
 # ============================================================
- 
+
 def _approx_mode(arr, bins=50):
     """Continuous-data stand-in for a statistical mode: the center of
     the histogram bin with the highest count. A literal mode is not
     meaningful for continuous floating-point errors."""
- 
+
     finite = arr[np.isfinite(arr)]
     if finite.size == 0:
         return np.nan
     hist, edges = np.histogram(finite, bins=bins)
     i = hist.argmax()
     return 0.5 * (edges[i] + edges[i + 1])
- 
-def _sci_notation(y, pos=None):
-    """Always format a tick as mantissa x 10^exponent, in the same
-    style no matter what range the axis spans."""
-    if y == 0:
-        return "0"
-    exponent = int(np.floor(np.log10(abs(y))))
-    mantissa = y / (10 ** exponent)
-    return rf"${mantissa:.1f}\times10^{{{exponent}}}$"
 
- 
- 
-# ============================================================
-# Consolidated training + conservation plot
-#
-# All K_train values are averaged into ONE training curve.
-# All K_test values are averaged into ONE testing curve.
-# No individual-k plots are generated.
-#
-# Panels:
-#   
-#   (0,0)  Loss vs epoch  (train / test)
-#   (0,1)  reserved for accuracy vs epoch  (left blank for now)
-#   (1,0)  Conservation errors — 2 stacked sub-rows
-#              top    = Hamiltonian error vs time
-#              bottom = Angular momentum error vs time
-#   (1,1)  Solution residual vs time (sol_residual(t_n), train vs test)
-#
-# sol_residual(t_n) = (1/|K|) * sum_i || z_EM(t_n,k_i) - z_pinn(t_n,k_i) ||
-# computed here from each sweep's "z_em" / "z_pinn" arrays.
-#
-# Linear momentum is NOT plotted because it is a hard constraint.
-# ============================================================
- 
-# ============================================================
-# Training loss and prediction accuracy vs epoch
-# ============================================================
 
-def plot_training_loss_accuracy(
-        train_losses,
-        test_losses,
-        train_accuracies,
-        test_accuracies,
-        output_dir,
-       
-):
-    
-   
-
-    _require_distinct_colors(
-        [TRAIN_COLOR, TEST_COLOR], "training loss and accuracy"
-    )
-
-    epochs = np.arange(1, len(train_losses) + 1)
-
-    fig, axes = plt.subplots(
-        1,
-        2,
-        figsize=(14, 4.5),
-    )
-
-    # ========================================================
-    # (a) Loss vs Epoch
-    # ========================================================
-
-    axes[0].semilogy(
-        epochs,
-        train_losses,
-        color=TRAIN_COLOR,
-        linewidth=2,
-        label=r"$K_{\mathrm{train}}$",
-    )
-
-    axes[0].semilogy(
-        epochs,
-        test_losses,
-        color=TEST_COLOR,
-        linewidth=2,
-        linestyle="--",
-        label=r"$K_{\mathrm{test}}$",
-    )
-
-    axes[0].set_xlabel("Epoch", fontsize=LABEL_FS)
-    axes[0].set_ylabel("Loss", fontsize=LABEL_FS)
-    axes[0].set_title("(a) Loss versus epoch", fontsize=TITLE_FS, pad=10)
-
-    axes[0].grid(
-        True,
-        which="both",
-        linestyle="--",
-        linewidth=0.5,
-        alpha=0.35,
-    )
-
-    axes[0].legend(
-        frameon=True,
-        fontsize=LEGEND_FS,
-    )
-
-    # ========================================================
-    # (b) Accuracy vs Epoch
-    # ========================================================
-
-    axes[1].plot(
-        epochs,
-        train_accuracies,
-        color=TRAIN_COLOR,
-        linewidth=2,
-        label=r"$K_{\mathrm{train}}$",
-    )
-
-    axes[1].plot(
-        epochs,
-        test_accuracies,
-        color=TEST_COLOR,
-        linewidth=2,
-        linestyle="--",
-        label=r"$K_{\mathrm{test}}$",
-    )
-
-    axes[1].set_xlabel("Epoch", fontsize=LABEL_FS)
-    axes[1].set_ylabel("Accuracy (%)", fontsize=LABEL_FS)
-    axes[1].set_title("(b) Accuracy versus epoch", fontsize=TITLE_FS, pad=10)
-
-    # The accuracy axis always spans the full 0-100 % range (and more,
-    # if any value falls outside it), with a small margin so that
-    # curves at 0 % or 100 % do not touch the frame.
-    acc_all = np.concatenate([
-        np.asarray(train_accuracies, dtype=float),
-        np.asarray(test_accuracies, dtype=float),
-    ])
-    acc_all = acc_all[np.isfinite(acc_all)]
-
-    if acc_all.size > 0:
-        acc_lo = min(0.0, acc_all.min())
-        acc_hi = max(100.0, acc_all.max())
-        acc_pad = 0.03 * (acc_hi - acc_lo)
-        axes[1].set_ylim(acc_lo - acc_pad, acc_hi + acc_pad)
-        axes[1].yaxis.set_major_locator(
-            MaxNLocator(nbins=6, steps=[1, 2, 5, 10])
-        )
-
-    axes[1].grid(
-        True,
-        linestyle="--",
-        linewidth=0.5,
-        alpha=0.35,
-    )
-
-    axes[1].legend(
-        frameon=True,
-        fontsize=LEGEND_FS,
-    )
-
-    
- 
-    # ========================================================
-    # Axis limits (all data + margin) and outward ticks
-    # ========================================================
-
-    # same margin as every other figure (at least half an epoch)
-    ep_lim = _padded_limits(epochs, pad_fraction=X_MARGIN, min_pad=0.5)
-
-    for ax_i in axes:
-        ax_i.set_xlim(*ep_lim)
-        _style_linear_axis(ax_i)
-
-    _style_log_axis(axes[0])
-    adjust_axis_limits(
-        axes[0],
-        np.concatenate([np.asarray(train_losses, dtype=float),
-                        np.asarray(test_losses, dtype=float)]),
-        axis="y", is_log_scale=True, max_steps=1, headroom=0.1,
-    )
-
-    # ========================================================
-    # Layout
-    # ========================================================
-
-    fig.tight_layout()
-
-    save_figure(
-        fig,
-        output_dir,
-        "training_loss_and_accuracy",
-        figure_data={
-            "epochs": epochs,
-            "train_losses": np.asarray(train_losses),
-            "test_losses": np.asarray(test_losses),
-            "train_accuracies": np.asarray(train_accuracies),
-            "test_accuracies": np.asarray(test_accuracies),
-            
-        },
-    )
-  
-# ============================================================
-# Log-axis helpers shared by the diagnostics figures
-# ============================================================
-
-def _positive_finite(arr, name=None):
-    """Return a float copy of `arr` in which every value that cannot be
-    drawn on a logarithmic axis (zero, negative, NaN, inf) is replaced
-    by NaN.  Nothing else is altered, so every drawable point is kept.
-
-    If `name` is given and points were masked, a one-line notice is
-    printed so that no data are dropped silently."""
+def _summary_stats(arr):
+    """Mean / median / approximate mode / std of a 1-D sample."""
 
     arr = np.asarray(arr, dtype=float)
-    ok = np.isfinite(arr) & (arr > 0.0)
-    n_masked = int(arr.size - ok.sum())
 
-    if name is not None and n_masked > 0:
-        print(f"[plot] {name}: {n_masked} of {arr.size} value(s) are "
-              f"zero/non-finite and cannot be shown on a log axis.")
+    return {
+        "mean": np.mean(arr),
+        "median": np.median(arr),
+        "mode": _approx_mode(arr),
+        "std": np.std(arr),
+    }
 
-    return np.where(ok, arr, np.nan)
+
+# ============================================================
+# Axis helpers
+# ============================================================
+
+def _padded_limits(values, pad_fraction=0.04, min_pad=0.0):
+    """Linear-axis limits containing all finite `values`, with a margin
+    so that nothing touches the frame."""
+
+    v = np.asarray(values, dtype=float)
+    v = v[np.isfinite(v)]
+
+    if v.size == 0:
+        return None
+
+    lo, hi = v.min(), v.max()
+    pad = max(pad_fraction * (hi - lo), min_pad)
+
+    return lo - pad, hi + pad
 
 
-# Log-scale error curves are cut off below 10^LOG_FLOOR_EXP.  Cut-off
-# points are drawn on the floor as small squares (see _floor_series and
-# _draw_cutoff_markers).  Stored figure data are never modified.
-LOG_FLOOR_EXP = -15
-LOG_FLOOR = 10.0 ** LOG_FLOOR_EXP
+def _style_linear_axis(ax):
+    """Outward major/minor ticks for a linear axis."""
+
+    ax.tick_params(axis="both", which="major",
+                   direction="out", length=6, width=1.2)
+    ax.tick_params(axis="both", which="minor",
+                   direction="out", length=3, width=0.8)
+
+
+def _style_log_axis(ax, ylim=None):
+    """Log y-axis with outward major/minor ticks and a light grid."""
+
+    ax.set_yscale("log")
+
+    ax.yaxis.set_major_locator(LogLocator(base=10, numticks=15))
+    ax.yaxis.set_minor_locator(
+        LogLocator(base=10, subs=np.arange(2, 10), numticks=15)
+    )
+    ax.yaxis.set_minor_formatter(NullFormatter())
+
+    if ylim is not None:
+        ax.set_ylim(*ylim)
+
+    ax.tick_params(axis="both", which="major",
+                   direction="out", length=6, width=1.2)
+    ax.tick_params(axis="both", which="minor",
+                   direction="out", length=3, width=0.8)
+
+    ax.grid(True, which="both", linestyle="--",
+            linewidth=0.5, alpha=0.35)
+    ax.set_axisbelow(True)
+
+
+def _powers_of_ten_ticks(ax, n_decades=2):
+    """Linear y-axis whose ticks sit only at 0 and at powers of ten,
+    labelled 0, 10^-3, 10^-2, ...  The axis itself stays linear."""
+    lo, hi = ax.get_ylim()
+    k_top = int(np.floor(np.log10(hi)))
+    ticks = [0.0] + [10.0 ** k
+                     for k in range(k_top - n_decades + 1, k_top + 1)]
+    ticks = [t for t in ticks if lo <= t <= hi]
+
+    ax.set_yticks(ticks)
+    ax.set_yticklabels(
+        ["0" if t == 0 else rf"$10^{{{int(round(np.log10(t)))}}}$"
+         for t in ticks]
+    )
 
 
 def adjust_axis_limits(ax, data_points, axis='y', is_log_scale=False,
@@ -533,9 +457,6 @@ def adjust_axis_limits(ax, data_points, axis='y', is_log_scale=False,
     Adjust axis limits based on data range and current tick intervals.
     Extends limits by tick steps if data overflows, so that every data
     point lies inside the axes and the limits end on tick values.
-
-    Same behaviour as the function of the same name in PlotScript.py,
-    plus the following optional arguments (all off by default):
 
     headroom : float
         Log axes: minimum distance (in decades) between the data and
@@ -647,6 +568,33 @@ def adjust_axis_limits(ax, data_points, axis='y', is_log_scale=False,
         set_lim([new_min, new_max])
 
 
+# ============================================================
+# Log-axis helpers (cut-off floor for error curves)
+# ============================================================
+
+def _positive_finite(arr, name=None):
+    """Return a float copy of `arr` in which every value that cannot be
+    drawn on a logarithmic axis (zero, negative, NaN, inf) is replaced
+    by NaN.  Nothing else is altered."""
+
+    arr = np.asarray(arr, dtype=float)
+    ok = np.isfinite(arr) & (arr > 0.0)
+    n_masked = int(arr.size - ok.sum())
+
+    if name is not None and n_masked > 0:
+        print(f"[plot] {name}: {n_masked} of {arr.size} value(s) are "
+              f"zero/non-finite and cannot be shown on a log axis.")
+
+    return np.where(ok, arr, np.nan)
+
+
+# Log-scale error curves are cut off below 10^LOG_FLOOR_EXP.  Cut-off
+# points are drawn on the floor as small squares (see _floor_series and
+# _draw_cutoff_markers).  Stored figure data are never modified.
+LOG_FLOOR_EXP = -15
+LOG_FLOOR = 10.0 ** LOG_FLOOR_EXP
+
+
 def _floor_series(y, floor=LOG_FLOOR, keep_zeros=False, name=None):
     """Prepare a curve for a log axis with a lower cut-off.
 
@@ -656,9 +604,8 @@ def _floor_series(y, floor=LOG_FLOOR, keep_zeros=False, name=None):
                NaN.
       cut    : boolean mask of the points that were cut off.
 
-    Exact zeros (e.g. an error that is identically zero) count as
-    cut-off values if `keep_zeros` is True; otherwise they are dropped.
-    The input array is not modified."""
+    Exact zeros count as cut-off values if `keep_zeros` is True;
+    otherwise they are dropped.  The input array is not modified."""
 
     y = np.asarray(y, dtype=float)
     ok = np.isfinite(y) & ((y >= 0.0) if keep_zeros else (y > 0.0))
@@ -713,82 +660,23 @@ def _cutoff_legend_handle():
     )
 
 
-def _padded_limits(values, pad_fraction=0.04, min_pad=0.0):
-    """Linear-axis limits containing all finite `values`, with a margin
-    so that nothing touches the frame."""
-
-    v = np.asarray(values, dtype=float)
-    v = v[np.isfinite(v)]
-
-    if v.size == 0:
-        return None
-
-    lo, hi = v.min(), v.max()
-    pad = max(pad_fraction * (hi - lo), min_pad)
-
-    return lo - pad, hi + pad
-
-
-def _style_linear_axis(ax):
-    """Outward major/minor ticks for a linear axis."""
-
-    ax.tick_params(axis="both", which="major",
-                   direction="out", length=6, width=1.2)
-    ax.tick_params(axis="both", which="minor",
-                   direction="out", length=3, width=0.8)
-
-def _powers_of_ten_ticks(ax, n_decades=2):
-    """Linear y-axis whose ticks sit only at 0 and at powers of ten,
-    labelled 0, 10^-3, 10^-2, ...  The axis itself stays linear."""
-    lo, hi = ax.get_ylim()
-    k_top = int(np.floor(np.log10(hi)))
-    ticks = [0.0] + [10.0 ** k
-                     for k in range(k_top - n_decades + 1, k_top + 1)]
-    ticks = [t for t in ticks if lo <= t <= hi]
-
-    ax.set_yticks(ticks)
-    ax.set_yticklabels(
-        ["0" if t == 0 else rf"$10^{{{int(round(np.log10(t)))}}}$"
-         for t in ticks]
-    )
-    
-def _style_log_axis(ax, ylim=None):
-    """Log y-axis with outward major/minor ticks and a light grid."""
-
-    ax.set_yscale("log")
-
-    ax.yaxis.set_major_locator(LogLocator(base=10, numticks=15))
-    ax.yaxis.set_minor_locator(
-        LogLocator(base=10, subs=np.arange(2, 10), numticks=15)
-    )
-    ax.yaxis.set_minor_formatter(NullFormatter())
-
-    if ylim is not None:
-        ax.set_ylim(*ylim)
-
-    ax.tick_params(axis="both", which="major",
-                   direction="out", length=6, width=1.2)
-    ax.tick_params(axis="both", which="minor",
-                   direction="out", length=3, width=0.8)
-
-    ax.grid(True, which="both", linestyle="--",
-            linewidth=0.5, alpha=0.35)
-    ax.set_axisbelow(True)
-
+# ============================================================
+# Legend helper
+# ============================================================
 
 def _legend_inside(fig, ax, handles, ncol=1, step_decades=0.5, max_steps=6):
     """Legend INSIDE the axes frame, in the title font size (LEGEND_FS),
     placed so that it covers no data point.
- 
-    The four corners are tried in turn.  If every corner would cover a
-    curve, the upper y-limit is raised step by step (`step_decades` on a
-    log axis) until the upper-right corner is free, so the legend always
-    sits in empty space and no curve is hidden or cut."""
- 
+
+    The corners in LEGEND_LOCS are tried in turn.  If every corner would
+    cover a curve, the upper y-limit is raised step by step
+    (`step_decades` on a log axis) until the upper-right corner is free,
+    so the legend always sits in empty space and no curve is hidden."""
+
     def covered(leg):
         fig.canvas.draw()
         bb = leg.get_window_extent().expanded(1.03, 1.08)
- 
+
         for ln in ax.lines:
             xy = np.asarray(ln.get_xydata(), dtype=float)
             xy = xy[np.isfinite(xy).all(axis=1)]
@@ -801,24 +689,24 @@ def _legend_inside(fig, ax, handles, ncol=1, step_decades=0.5, max_steps=6):
                       (px[:, 1] >= bb.y0) & (px[:, 1] <= bb.y1)):
                 return True
         return False
- 
+
     def make(loc):
         return ax.legend(handles=handles, loc=loc, ncol=ncol,
-                         frameon=True, fontsize=LEGEND_FS)
- 
+                         frameon=LEGEND_FRAME, fontsize=LEGEND_FS)
+
     leg = None
- 
-    for loc in ("upper right", "upper left", "lower right", "lower left"):
+
+    for loc in LEGEND_LOCS:
         if leg is not None:
             leg.remove()
         leg = make(loc)
         if not covered(leg):
             return leg
- 
+
     # no free corner: make room above the curves
     leg.remove()
     leg = make("upper right")
- 
+
     for _ in range(max_steps):
         if not covered(leg):
             break
@@ -827,10 +715,10 @@ def _legend_inside(fig, ax, handles, ncol=1, step_decades=0.5, max_steps=6):
             ax.set_ylim(lo, hi * 10.0 ** step_decades)
         else:
             ax.set_ylim(lo, hi + 0.15 * (hi - lo))
- 
+
     return leg
 
- 
+
 def _require_distinct_colors(colors, where):
     """Raise if two curves in the same plot share a colour."""
 
@@ -843,21 +731,201 @@ def _require_distinct_colors(colors, where):
         )
 
 
-def _summary_stats(arr):
-    """Mean / median / approximate mode / std of a 1-D sample."""
+# ============================================================
+# Figure: training loss and prediction accuracy vs epoch
+#
+#   (a) Loss vs epoch      (training solid, testing dashed + circles)
+#   (b) Accuracy vs epoch  (same styles)
+# ============================================================
 
-    arr = np.asarray(arr, dtype=float)
+def plot_training_loss_accuracy(
+        train_losses,
+        test_losses,
+        train_accuracies,
+        test_accuracies,
+        output_dir,
+        write_data=True,
+):
+    """write_data=False redraws the figure without rewriting its
+    .data.pickle (used when replotting from saved data)."""
 
-    return {
-        "mean": np.mean(arr),
-        "median": np.median(arr),
-        "mode": _approx_mode(arr),
-        "std": np.std(arr),
-    }
+    epochs = np.arange(1, len(train_losses) + 1)
+
+    # spacing of the open circles on the testing curves
+    every = max(1, len(epochs) // N_TEST_MARKERS)
+
+    fig, axes = plt.subplots(
+        1,
+        2,
+        figsize=(14, 4.5),
+    )
+
+    # ========================================================
+    # (a) Loss vs Epoch
+    # ========================================================
+
+    # Training: solid line
+    axes[0].semilogy(
+        epochs,
+        train_losses,
+        color=MODEL_D_COLOR,
+        linewidth=2,
+        linestyle="-",
+        label=TRAIN_LABEL,
+    )
+
+    # Testing: dashed line + open-circle markers
+    axes[0].semilogy(
+        epochs,
+        test_losses,
+        color=MODEL_D_COLOR,
+        linewidth=2,
+        linestyle="--",
+        label=TEST_LABEL,
+        marker="o",
+        markevery=every,
+        markersize=5,
+        markerfacecolor="white",
+        markeredgecolor=MODEL_D_COLOR,
+        markeredgewidth=1.3,
+    )
+
+    axes[0].set_xlabel("Epoch", fontsize=LABEL_FS)
+    axes[0].set_ylabel("Loss", fontsize=LABEL_FS)
+    axes[0].set_title("(a) Loss versus epoch", fontsize=TITLE_FS, pad=10)
+
+    axes[0].grid(
+        True,
+        which="both",
+        linestyle="--",
+        linewidth=0.5,
+        alpha=0.35,
+    )
+
+    # ========================================================
+    # (b) Accuracy vs Epoch
+    # ========================================================
+
+    # Training: solid line
+    axes[1].plot(
+        epochs,
+        train_accuracies,
+        color=MODEL_D_COLOR,
+        linewidth=2,
+        linestyle="-",
+        label=TRAIN_LABEL,
+    )
+
+    # Testing: dashed line + open-circle markers
+    axes[1].plot(
+        epochs,
+        test_accuracies,
+        color=MODEL_D_COLOR,
+        linewidth=2,
+        linestyle="--",
+        label=TEST_LABEL,
+        marker="o",
+        markevery=every,
+        markersize=5,
+        markerfacecolor="white",
+        markeredgecolor=MODEL_D_COLOR,
+        markeredgewidth=1.3,
+    )
+
+    axes[1].set_xlabel("Epoch", fontsize=LABEL_FS)
+    axes[1].set_ylabel("Accuracy (%)", fontsize=LABEL_FS)
+    axes[1].set_title("(b) Accuracy versus epoch", fontsize=TITLE_FS, pad=10)
+
+    # The accuracy axis always spans the full 0-100 % range (and more,
+    # if any value falls outside it), with a small margin so that
+    # curves at 0 % or 100 % do not touch the frame.
+    acc_all = np.concatenate([
+        np.asarray(train_accuracies, dtype=float),
+        np.asarray(test_accuracies, dtype=float),
+    ])
+    acc_all = acc_all[np.isfinite(acc_all)]
+
+    if acc_all.size > 0:
+        # Ticks step down from 100 until the lowest value is covered, so
+        # negative early-epoch accuracies are shown as well.
+        lo = min(0.0, acc_all.min())
+        step = 20 * max(1, int(np.ceil((100.0 - lo) / 160.0)))
+        n_steps = int(np.ceil((100.0 - lo) / step))
+        ticks = 100.0 - step * np.arange(n_steps, -1, -1)
+        top = max(100.0, acc_all.max())
+        pad = 0.03 * (top - ticks[0])
+        axes[1].set_yticks(ticks)
+        axes[1].set_ylim(ticks[0] - pad, top + pad)
+
+    axes[1].grid(
+        True,
+        linestyle="--",
+        linewidth=0.5,
+        alpha=0.35,
+    )
+
+    # ========================================================
+    # Axis limits (all data + margin) and outward ticks
+    # ========================================================
+
+    # same margin as every other figure (at least half an epoch)
+    x_max = max(len(epochs), EPOCH_AXIS_MAX or 0)
+    pad = X_MARGIN * x_max
+
+    for ax_i in axes:
+        ax_i.set_xlim(-pad, x_max + pad)
+        if EPOCH_AXIS_MAX and x_max == EPOCH_AXIS_MAX:
+            ax_i.set_xticks(np.arange(0, x_max + 1, 1000))
+        _style_linear_axis(ax_i)
+
+    _style_log_axis(axes[0])
+    adjust_axis_limits(
+        axes[0],
+        np.concatenate([np.asarray(train_losses, dtype=float),
+                        np.asarray(test_losses, dtype=float)]),
+        axis="y", is_log_scale=True, max_steps=1, headroom=0.1,
+    )
+
+    # ========================================================
+    # Legend outside the axes (above both panels).  Both panels use
+    # the same colour and line styles, so one legend serves the whole
+    # figure.
+    # ========================================================
+
+    handles, labels = axes[0].get_legend_handles_labels()
+
+    fig.legend(
+        handles, labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.0),
+        ncol=2,
+        frameon=LEGEND_FRAME,
+        fontsize=LEGEND_FS,
+    )
+
+    # ========================================================
+    # Layout (top of the figure is left free for the legend)
+    # ========================================================
+
+    fig.tight_layout(rect=(0, 0, 1, 0.90))
+
+    save_figure(
+        fig,
+        output_dir,
+        "training_loss_and_accuracy",
+        figure_data={
+            "epochs": epochs,
+            "train_losses": np.asarray(train_losses),
+            "test_losses": np.asarray(test_losses),
+            "train_accuracies": np.asarray(train_accuracies),
+            "test_accuracies": np.asarray(test_accuracies),
+        },
+        write_data=write_data,
+    )
 
 
 # ============================================================
-# Last-k diagnostics  (1 x 2 figure)  +  González EM conservation
+# Last-k diagnostics  (1 x 2 figure)  +  Gonzalez EM conservation
 #
 # Figure 1 : last_k_diagnostics
 #
@@ -876,8 +944,17 @@ def _summary_stats(arr):
 #
 # Figure 2 : gonzalez_em_conservation_errors
 #
-#   González EM scheme, three curves versus time:
+#   Gonzalez EM scheme, three curves versus time:
 #       Hamiltonian, angular momentum, linear momentum.
+#
+# Structure (this is what makes replotting possible):
+#
+#   _k_diagnostics_data  raw sweep  -> plain dicts of numbers
+#   _draw_k_diagnostics  dict       -> figure 1
+#   _draw_gonzalez       dict       -> figure 2
+#
+# The dicts are stored as .data.pickle, so the two draw functions can
+# redraw both figures later from the saved files alone.
 # ============================================================
 
 def _last_test_k(test_sweep, test_k_values=None):
@@ -909,27 +986,16 @@ def _last_test_k(test_sweep, test_k_values=None):
     return float(k_test[-1])
 
 
-def plot_k_diagnostics(
-        t_grid,
-        train_sweep,
-        test_sweep,
-        k_values,
-        output_dir,
-        box_yscale="linear",
-        test_k_values=None,
-):
-    """
-    box_yscale : {"log", "linear"}
-        y-axis scale of the box plot in panel (b).  The attached code
-        used "log"; pass "linear" for a linear axis.
+def _k_diagnostics_data(t_grid, test_sweep, test_k_values=None):
+    """Compute everything the last-k diagnostics and the Gonzalez figures
+    show, from the raw sweep.  Returns (diag, em): two dicts whose
+    contents are exactly what is stored as figure data, so the figures
+    can be redrawn later from the saved files without any model."""
 
-    test_k_values : array
-        The K_test values, in the same order as test_sweep["z_pinn"]
-        (or store them as test_sweep["k_values"]).  The time-series
-        panel and the González figure use the LAST of them.
-        train_sweep and k_values are no longer used (kept so that
-        existing calls do not break).
-    """
+    # Needed only here, not for replotting
+    from src.mechanics import (
+        hamiltonian_numpy, angular_momentum_numpy, linear_momentum_numpy
+    )
 
     # --------------------------------------------------------
     # Last TEST k - used for the time-series panel
@@ -973,6 +1039,78 @@ def plot_k_diagnostics(
     H_err_stats    = _summary_stats(H_err_box)
     L_err_stats    = _summary_stats(L_err_box)
 
+    # Linear momentum error
+    P_em = linear_momentum_numpy(z_em)
+    P_err_em = np.linalg.norm(P_em - P_em[0], axis=1)
+
+    diag = {
+        "k_value": k_val,
+        "t_grid": t_grid,
+        "solution_residual": sol_residual,
+        "H_err_pinn": H_err_pinn,
+        "H_err_em": H_err_em,
+        "L_err_pinn": L_err_pinn,
+        "L_err_em": L_err_em,
+        "per_k_rms": sol_residual_box,
+        "per_k_herr": H_err_box,
+        "per_k_lerr": L_err_box,
+
+        "per_k_rms_stats": residual_stats,
+        "per_k_herr_stats": H_err_stats,
+        "per_k_lerr_stats": L_err_stats,
+    }
+
+    em = {
+        "k_value": k_val,
+        "t_grid": t_grid,
+        "H_err_em": H_err_em,
+        "L_err_em": L_err_em,
+        "P_err_em": P_err_em,
+    }
+
+    return diag, em
+
+
+def _power_of_ten_axis(ax, y_max):
+    """Linear y-axis from 0 to at least y_max; every tick is written with
+    the same power of ten, e.g. 10^-3, 2 x 10^-3, ..."""
+
+    y_max = float(y_max) or 1.0
+    ticks = MaxNLocator(nbins=7, steps=[1, 2, 2.5, 5, 10]).tick_values(
+        0.0, y_max)
+    e = int(np.floor(np.log10(y_max)))
+
+    def label(y):
+        c = y / 10.0 ** e
+        if np.isclose(c, 0):
+            return "0"
+        text = (rf"10^{{{e}}}" if np.isclose(c, 1)
+                else rf"{c:g}\times10^{{{e}}}")
+        return rf"$\mathdefault{{{text}}}$"
+
+    ax.set_yticks(ticks)
+    ax.set_yticklabels([label(t) for t in ticks])
+    ax.set_ylim(-X_MARGIN * ticks[-1], (1.0 + X_MARGIN) * ticks[-1])
+    _style_linear_axis(ax)
+
+
+def _draw_k_diagnostics(data, output_dir, box_yscale="linear",
+                        write_data=True):
+    """Draw and save the last-k diagnostics figure (time series + box
+    plots) from the dictionary produced by _k_diagnostics_data, or loaded
+    from a saved 'last_k_diagnostics_*.data.pickle'.
+
+    write_data=False leaves the .data.pickle untouched."""
+
+    k_val            = float(data["k_value"])
+    t_grid           = np.asarray(data["t_grid"], dtype=float)
+    sol_residual     = np.asarray(data["solution_residual"], dtype=float)
+    H_err_pinn       = np.asarray(data["H_err_pinn"], dtype=float)
+    L_err_pinn       = np.asarray(data["L_err_pinn"], dtype=float)
+    sol_residual_box = np.asarray(data["per_k_rms"], dtype=float)
+    H_err_box        = np.asarray(data["per_k_herr"], dtype=float)
+    L_err_box        = np.asarray(data["per_k_lerr"], dtype=float)
+
     # --------------------------------------------------------
     # One consistent colour / line style per quantity
     # --------------------------------------------------------
@@ -989,9 +1127,9 @@ def plot_k_diagnostics(
 
     box_series = [
         (sol_residual_box, COLOR_RES, "Solution\nresidual"),
-        (H_err_box, COLOR_H, "Hamiltonian\nerror"),
-        (L_err_box, COLOR_L, "Angular\nmomentum error"),
- ]
+        (H_err_box,        COLOR_H,   "Hamiltonian\nerror"),
+        (L_err_box,        COLOR_L,   "Angular\nmomentum error"),
+    ]
 
     # ========================================================
     # Figure: 1 row x 2 columns
@@ -1010,7 +1148,6 @@ def plot_k_diagnostics(
     # --------------------------------------------------------
 
     plotted = []
-    ts_any_cut = False
 
     for y, color, linestyle, label in time_series:
 
@@ -1028,7 +1165,6 @@ def plot_k_diagnostics(
 
         _draw_cutoff_markers(ax_ts, t_grid, y_plot, cut, color)
 
-        ts_any_cut = ts_any_cut or bool(cut.any())
         plotted.append(y_plot)
 
     t_span = t_grid[-1] - t_grid[0]
@@ -1084,92 +1220,60 @@ def plot_k_diagnostics(
 
         box_data.append(v)
 
-    positions = [1, 2, 3]
+    # Conservation errors use the LEFT axis, the solution residual the
+    # RIGHT axis (both linear).  With box_yscale="log" one axis is shared.
+    twin = box_yscale != "log"
+    ax_right = ax_box.twinx() if twin else ax_box
 
-    bp = ax_box.boxplot(
-        box_data,
-        positions=positions,
-        widths=0.5,
-        patch_artist=True,
-        showmeans=True,
-        manage_ticks=False,
-    )
+    order = [1, 2, 0]                       # Hamiltonian, angular, residual
+    targets = [ax_box, ax_box, ax_right]
 
-    for i, (_, color, _) in enumerate(box_series):
+    for pos, i, ax in zip([1, 2, 3], order, targets):
 
-        bp["boxes"][i].set(
-            facecolor=to_rgba(color, 0.25),
-            edgecolor=color,
-            linewidth=1.6,
+        color = box_series[i][1]
+        bp = ax.boxplot(
+            [box_data[i]],
+            positions=[pos],
+            widths=0.5,
+            patch_artist=True,
+            showmeans=True,
+            manage_ticks=False,
+            whis=(0, 100),     # whiskers span min to max: all data shown
         )
 
-        for line in bp["whiskers"][2 * i:2 * i + 2]:
+        bp["boxes"][0].set(facecolor=to_rgba(color, 0.25),
+                           edgecolor=color, linewidth=1.6)
+        for line in bp["whiskers"] + bp["caps"]:
             line.set(color=color, linewidth=1.6)
-
-        for line in bp["caps"][2 * i:2 * i + 2]:
-            line.set(color=color, linewidth=1.6)
-
-        bp["medians"][i].set(color=color, linewidth=2.2)
-
-        bp["fliers"][i].set(
-            marker="o",
-            markersize=4.5,
-            markerfacecolor="none",
-            markeredgecolor=color,
-        )
-
-        bp["means"][i].set(
-            marker="^",
-            markersize=7,
-            markerfacecolor=color,
-            markeredgecolor="black",
-            markeredgewidth=0.8,
-        )
+        bp["medians"][0].set(color=color, linewidth=2.2)
+        bp["means"][0].set(marker="^", markersize=7, markerfacecolor=color,
+                           markeredgecolor="black", markeredgewidth=0.8)
 
     ax_box.set_xlim(0.4, 3.6)
-    ax_box.set_xticks(positions)
-    ax_box.set_xticklabels(
-        [label for _, _, label in box_series],
-        fontsize=TICK_FS,
-    )
+    ax_box.set_xticks([1, 2, 3])
+    ax_box.set_xticklabels([box_series[i][2] for i in order],
+                           fontsize=TICK_FS)
 
-    if box_yscale == "log":
-
-        # Every box, whisker, cap, outlier and mean lies inside the data
-        # range passed here.
+    if twin:
+        _power_of_ten_axis(ax_box, max(box_data[1].max(), box_data[2].max()))
+        _power_of_ten_axis(ax_right, box_data[0].max())
+        ax_box.set_ylabel("Conservation error", fontsize=LABEL_FS)
+        ax_right.set_ylabel("Solution residual", fontsize=LABEL_FS,
+                            color=COLOR_RES)
+        ax_right.tick_params(axis="y", colors=COLOR_RES)
+        ax_box.axvline(2.5, color="0.5", linewidth=0.9, linestyle=":")
+        ax_box.grid(True, axis="y", linestyle="--", linewidth=0.5,
+                    alpha=0.35)
+        ax_box.set_axisbelow(True)
+    else:
         _style_log_axis(ax_box)
         adjust_axis_limits(
-            ax_box,
-            np.concatenate(box_data) if box_data else [],
+            ax_box, np.concatenate(box_data),
             axis="y", is_log_scale=True, max_steps=1, headroom=0.1,
         )
 
-    else:
-
-        all_box = np.concatenate(box_data) if box_data else np.array([])
-
-        ax_box.set_yscale("linear")
-        _style_linear_axis(ax_box)
-        adjust_axis_limits(
-            ax_box, all_box,
-            axis="y", is_log_scale=False, max_steps=1, headroom=0.1,
-            min_limit=0.0,
-        )
-
-        # Margin below zero as well: a box or whisker that starts near 0
-        # must not sit on (collapse onto) the x-axis.
-        lo_y, hi_y = ax_box.get_ylim()
-        ax_box.set_ylim(lo_y - X_MARGIN * (hi_y - lo_y), hi_y)
-
-        # Ticks only at 0 and powers of ten (must come after set_ylim)
-        _powers_of_ten_ticks(ax_box, n_decades=2)
-
-        ax_box.grid(True, linestyle="--", linewidth=0.5, alpha=0.35)
-        ax_box.set_axisbelow(True)
-
-    # ax_box.set_ylabel(r"Error per test $k$")
     ax_box.set_title(
-        rf"(b) Generalization over $K_{{\mathrm{{test}}}}$",
+        r"(b) Generalization over $K_{\mathrm{test}}$",
         fontsize=TITLE_FS,
         pad=10,
     )
@@ -1190,32 +1294,25 @@ def plot_k_diagnostics(
         fig,
         output_dir,
         f"last_k_diagnostics_{k_val:.4f}",
-        figure_data={
-            "k_value": k_val,
-            "t_grid": t_grid,
-            "solution_residual": sol_residual,
-            "H_err_pinn": H_err_pinn,
-            "H_err_em": H_err_em,
-            "L_err_pinn": L_err_pinn,
-            "L_err_em": L_err_em,
-            "per_k_rms": sol_residual_box,
-            "per_k_herr": H_err_box,
-            "per_k_lerr": L_err_box,
-
-            "per_k_rms_stats": residual_stats,
-            "per_k_herr_stats": H_err_stats,
-            "per_k_lerr_stats": L_err_stats,
-        },
+        figure_data=data,
+        write_data=write_data,
     )
 
-    # ========================================================
-    # González EM: Hamiltonian, angular momentum and linear
-    # momentum conservation errors versus time (3 curves)
-    # ========================================================
 
-    # Linear momentum error
-    P_em = linear_momentum_numpy(z_em)
-    P_err_em = np.linalg.norm(P_em - P_em[0], axis=1)
+def _draw_gonzalez(data, output_dir, write_data=True):
+    """Draw and save the Gonzalez EM conservation-error figure from the
+    dictionary produced by _k_diagnostics_data, or loaded from a saved
+    'gonzalez_em_conservation_errors_*.data.pickle'.
+
+    write_data=False leaves the .data.pickle untouched."""
+
+    k_val    = float(data["k_value"])
+    t_grid   = np.asarray(data["t_grid"], dtype=float)
+    H_err_em = np.asarray(data["H_err_em"], dtype=float)
+    L_err_em = np.asarray(data["L_err_em"], dtype=float)
+    P_err_em = np.asarray(data["P_err_em"], dtype=float)
+
+    t_span = t_grid[-1] - t_grid[0]
 
     # Values below 1e-15 (including exact zeros) are cut off for the
     # log-scale display only and marked by squares.  The unmodified
@@ -1227,7 +1324,7 @@ def plot_k_diagnostics(
     )
 
     _require_distinct_colors(
-        [COLOR_H, COLOR_L, COLOR_P], "González conservation errors"
+        [COLOR_H, COLOR_L, COLOR_P], "Gonzalez conservation errors"
     )
 
     em_series = [
@@ -1237,7 +1334,6 @@ def plot_k_diagnostics(
     ]
 
     plotted_em = []
-    em_any_cut = False
 
     for y, color, linestyle, label in em_series:
 
@@ -1258,7 +1354,6 @@ def plot_k_diagnostics(
 
         _draw_cutoff_markers(ax_em, t_grid, y_plot, cut, color)
 
-        em_any_cut = em_any_cut or bool(cut.any())
         plotted_em.append(y_plot)
 
     ax_em.set_xlim(
@@ -1282,8 +1377,8 @@ def plot_k_diagnostics(
         for _, color, linestyle, label in em_series
     ]
 
-    # if em_any_cut:
-    #     em_handles.append(_cutoff_legend_handle())
+    # To explain the square cut-off markers, append:
+    # em_handles.append(_cutoff_legend_handle())
 
     # inside the axes, title font size, covers no curve
     _legend_inside(fig_em, ax_em, em_handles)
@@ -1292,19 +1387,147 @@ def plot_k_diagnostics(
         fig_em,
         output_dir,
         f"gonzalez_em_conservation_errors_{k_val:.4f}",
-        figure_data={
-            "k_value": k_val,
-            "t_grid": t_grid,
-            "H_err_em": H_err_em,
-            "L_err_em": L_err_em,
-            "P_err_em": P_err_em,
-        },
+        figure_data=data,
+        write_data=write_data,
     )
- 
+
+
+def plot_k_diagnostics(
+        t_grid,
+        train_sweep,
+        test_sweep,
+        k_values,
+        output_dir,
+        box_yscale="linear",
+        test_k_values=None,
+):
+    """Full-run entry point: compute the arrays from the raw sweep, draw
+    both figures and store their data.
+
+    box_yscale : {"log", "linear"}
+        y-axis scale of the box plot in panel (b).
+
+    test_k_values : array
+        The K_test values, in the same order as test_sweep["z_pinn"]
+        (or store them as test_sweep["k_values"]).  The time-series
+        panel and the Gonzalez figure use the LAST of them.
+        train_sweep and k_values are no longer used (kept so that
+        existing calls do not break).
+    """
+
+    diag, em = _k_diagnostics_data(t_grid, test_sweep, test_k_values)
+
+    _draw_k_diagnostics(diag, output_dir, box_yscale=box_yscale)
+    _draw_gonzalez(em, output_dir)
+
+
+# ============================================================
+# Replot from saved data (no training, no model evaluation)
+# ============================================================
+
+def replot_from_saved(source_dir, output_dir=None, box_yscale="linear",
+                      which=("diagnostics", "gonzalez"), max_epochs=None):
+    """Redraw the training-history, last-k diagnostics and Gonzalez
+    figures of a finished experiment from the numerical data saved by
+    save_figure, using the CURRENT plotting code of this module
+    (legend, template, colours, ...).
+
+    The saved .data.pickle files are only READ, never rewritten.
+
+    source_dir : experiment folder (the one containing 'data/'), or the
+                 data folder itself.
+    output_dir : where the new figures are written.
+                 Default: the experiment folder itself, so the old
+                 figures/*.png, figures/*.pdf and figures_pickle/*.pickle
+                 are replaced in place.  Pass another path to keep the
+                 old figures.
+    box_yscale : {"log", "linear"} for the box plot in panel (b).
+    which      : figures to redraw, any of
+                   "training"    training/testing loss and accuracy vs epoch
+                   "diagnostics" last-k errors vs time + box plots
+                   "gonzalez"    Gonzalez EM conservation errors
+                 Default: the two conservation figures only.
+    max_epochs : if given (e.g. 8000), only the first max_epochs epochs of
+                 the saved training history are drawn.  A warning is
+                 printed if the saved history is shorter.
+
+    The Optuna history is not redrawn here (it needs the Optuna study).
+    """
+
+    source_dir = Path(source_dir)
+
+    if (source_dir / "data").is_dir():
+        exp_dir = source_dir
+        data_dir = source_dir / "data"
+    else:
+        data_dir = source_dir
+        exp_dir = source_dir.parent if source_dir.name == "data" \
+            else source_dir
+
+    if output_dir is None:
+        output_dir = exp_dir
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    def load_all(pattern):
+        files = sorted(data_dir.glob(pattern))
+        if not files:
+            print(f"[replot] no file matching {pattern} in {data_dir}")
+        for f in files:
+            with open(f, "rb") as fh:
+                yield f.name, pickle.load(fh)
+
+    which = (which,) if isinstance(which, str) else tuple(which)
+    unknown = set(which) - {"training", "diagnostics", "gonzalez"}
+    if unknown:
+        raise ValueError(
+            f"replot_from_saved: unknown figure group(s) {sorted(unknown)}; "
+            f"use 'training', 'diagnostics' and/or 'gonzalez'."
+        )
+
+    if "training" in which:
+        for name, d in load_all("training_loss_and_accuracy.data.pickle"):
+            print(f"[replot] {name}")
+
+            series = [np.asarray(d[key]) for key in (
+                "train_losses", "test_losses",
+                "train_accuracies", "test_accuracies")]
+
+            n_saved = len(series[0])
+            if max_epochs is not None:
+                if n_saved < max_epochs:
+                    print(f"[replot] saved history has only {n_saved} "
+                          f"epochs, fewer than max_epochs={max_epochs}.")
+                series = [s[:max_epochs] for s in series]
+
+            print(f"[replot] drawing {len(series[0])} epochs "
+                  f"(saved: {n_saved}).")
+
+            plot_training_loss_accuracy(
+                *series,
+                output_dir,
+                write_data=False,
+            )
+
+    if "diagnostics" in which:
+        for name, d in load_all("last_k_diagnostics_*.data.pickle"):
+            print(f"[replot] {name}")
+            _draw_k_diagnostics(d, output_dir, box_yscale=box_yscale,
+                                write_data=False)
+
+    if "gonzalez" in which:
+        for name, d in load_all(
+                "gonzalez_em_conservation_errors_*.data.pickle"):
+            print(f"[replot] {name}")
+            _draw_gonzalez(d, output_dir, write_data=False)
+
+    print(f"[replot] figures written to {output_dir / 'figures'}")
+
+
 # ============================================================
 # Optuna optimization history (objective vs trial)
 # ============================================================
- 
+
 def plot_optuna_history(
         study,
         output_dir,
@@ -1313,7 +1536,7 @@ def plot_optuna_history(
 ):
     """
     Publication-style objective-vs-trial plot for an Optuna study.
- 
+
     Parameters
     ----------
     study : optuna.Study
@@ -1327,9 +1550,9 @@ def plot_optuna_history(
     show_pruned : bool
         If True, pruned trials are overlaid as separate markers.
     """
- 
+
     df = study.trials_dataframe()
- 
+
     completed = df[df["state"] == "COMPLETE"].sort_values("number")
     pruned = df[df["state"] == "PRUNED"].sort_values("number")
 
@@ -1348,17 +1571,17 @@ def plot_optuna_history(
         print(f"[plot] optuna history: {n_no_value} pruned trial(s) "
               f"reported no value and cannot be shown.")
     pruned = pruned.dropna(subset=["value"])
- 
+
     trial_nums = completed["number"].to_numpy()
     values = completed["value"].to_numpy()
- 
+
     if direction == "minimize":
         running_best = np.minimum.accumulate(values)
     else:
         running_best = np.maximum.accumulate(values)
- 
+
     fig, ax = plt.subplots(figsize=(7, 4.5))
- 
+
     # Completed trials: filled circles
     ax.scatter(
         trial_nums,
@@ -1371,7 +1594,7 @@ def plot_optuna_history(
         alpha=0.85,
         label="Completed trial",
     )
- 
+
     if show_pruned and not pruned.empty:
         ax.scatter(
             pruned["number"],
@@ -1382,7 +1605,7 @@ def plot_optuna_history(
             alpha=0.85,
             label="Pruned trial",
         )
- 
+
     ax.plot(
         trial_nums,
         running_best,
@@ -1390,7 +1613,7 @@ def plot_optuna_history(
         linewidth=0.5,
         label="Best value",
     )
- 
+
     # Best trial: larger filled circle in its own colour, drawn on top
     if values.size > 0:
 
@@ -1408,14 +1631,14 @@ def plot_optuna_history(
             edgecolors="black",
             linewidths=1.0,
             zorder=5,
-            label=f"Best trial",
+            label="Best trial",
         )
 
     ax.set_yscale("log")
     ax.set_xlabel("Trial number", fontsize=LABEL_FS)
     ax.set_ylabel("Objective value", fontsize=LABEL_FS)
     ax.set_title("Optuna optimization history", fontsize=TITLE_FS, pad=10)
- 
+
     configure_axis(ax, tick_direction="out")
 
     # Axis limits: y from the plotted values only; x from ALL trials
@@ -1432,12 +1655,6 @@ def plot_optuna_history(
         axis="y", is_log_scale=True, max_steps=1, headroom=0.1,
     )
 
-    # x_lim = _padded_limits(np.concatenate(x_all),
-    #                        pad_fraction=X_MARGIN, min_pad=1.0)
-    # if x_lim is not None:
-    #     ax.set_xlim(*x_lim)
-
-    # ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     x_nums = np.concatenate(x_all)
     x_lim = _padded_limits(x_nums, pad_fraction=X_MARGIN, min_pad=1.0)
 
@@ -1453,7 +1670,7 @@ def plot_optuna_history(
     # Set limits after the ticks, and make sure the last tick is inside them
     if x_lim is not None:
         ax.set_xlim(x_lim[0], max(x_lim[1], x_ticks[-1] + 1.0))
- 
+
     ax.grid(
         True,
         which="both",
@@ -1461,14 +1678,14 @@ def plot_optuna_history(
         linewidth=0.5,
         alpha=0.35,
     )
- 
+
     ax.legend(
         fontsize=LEGEND_FS,
-        frameon=True,
+        frameon=LEGEND_FRAME,
     )
- 
+
     fig.tight_layout()
- 
+
     save_figure(
         fig,
         output_dir,
@@ -1481,5 +1698,5 @@ def plot_optuna_history(
             "pruned_value": pruned["value"].to_numpy(),
         },
     )
- 
+
     return fig

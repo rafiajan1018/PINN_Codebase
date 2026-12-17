@@ -1,6 +1,6 @@
 """
 =============================================================
-plot.py
+plotpinn_triatomic.py
 
 Reusable plotting utilities for Hamiltonian PINNs
 
@@ -67,7 +67,23 @@ TICK_FS   = FONT_SIZE     # tick labels
 # Fractional margin added on each side of a linear x-axis (time, trial
 # number, ...) so that no curve or marker touches the frame.
 X_MARGIN = 0.03
+LEGEND_FRAME = True
+EPOCH_AXIS_MAX = 8000   # training x-axis always reaches this epoch
 
+# Training-history figure.  Both curves use the colour of Model D in the
+# architecture-comparison figure; they are told apart by line style:
+#   training : solid line
+#   testing  : dashed line with open circles
+# Legend text, as in the architecture-comparison figure.  To use the
+# K_train / K_test notation of the text instead, set
+#   TRAIN_LABEL = r"$K_{\mathrm{train}}$"
+#   TEST_LABEL  = r"$K_{\mathrm{test}}$"
+TRAIN_LABEL = "Training"
+TEST_LABEL  = "Testing"
+
+# N_TEST_MARKERS is the approximate number of open circles per testing
+# curve (markers are spaced evenly with markevery).
+N_TEST_MARKERS = 25
 
 plt.rcParams.update({
 
@@ -125,6 +141,10 @@ TEST_COLOR  = "#CC79A7"   # Reddish purple
 
 BEST_COLOR  = "#E69F00"   # Orange: best Optuna trial
 
+# Colour of Model D in the architecture-comparison figure (Okabe-Ito
+# reddish purple).  Change this one line if Model D uses another colour.
+MODEL_D_COLOR = "#CC79A7"
+
 # One colour per physical quantity (Okabe-Ito subset + black), chosen by
 # maximizing the smallest CIELAB distance between curves under normal
 # vision, protanopia, deuteranopia and tritanopia (worst case DeltaE ~57).
@@ -180,7 +200,8 @@ def save_data(data, filename):
 def save_figure(fig,
                 output_dir,
                 figure_name,
-                figure_data=None):
+                figure_data=None,
+                write_data=True):
 
     figures_dir = output_dir/"figures"
 
@@ -188,11 +209,11 @@ def save_figure(fig,
 
     data_dir = output_dir/"data"
 
-    figures_dir.mkdir(exist_ok=True)
+    figures_dir.mkdir(parents=True, exist_ok=True)
 
-    pickle_dir.mkdir(exist_ok=True)
+    pickle_dir.mkdir(parents=True, exist_ok=True)
 
-    data_dir.mkdir(exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
 
     fig.savefig(
         figures_dir/f"{figure_name}.png",
@@ -210,7 +231,7 @@ def save_figure(fig,
         pickle_dir/f"{figure_name}.fig.pickle"
     )
 
-    if figure_data is not None:
+    if figure_data is not None and write_data:
 
         save_data(
             figure_data,
@@ -346,16 +367,15 @@ def plot_training_loss_accuracy(
         train_accuracies,
         test_accuracies,
         output_dir,
-       
+        write_data=True,
 ):
-    
-   
-
-    _require_distinct_colors(
-        [TRAIN_COLOR, TEST_COLOR], "training loss and accuracy"
-    )
+    """write_data=False redraws the figure without rewriting its
+    .data.pickle (used when replotting from saved data)."""
 
     epochs = np.arange(1, len(train_losses) + 1)
+
+    # spacing of the open circles on the testing curves
+    every = max(1, len(epochs) // N_TEST_MARKERS)
 
     fig, axes = plt.subplots(
         1,
@@ -367,21 +387,30 @@ def plot_training_loss_accuracy(
     # (a) Loss vs Epoch
     # ========================================================
 
+    # Training: solid line
     axes[0].semilogy(
         epochs,
         train_losses,
-        color=TRAIN_COLOR,
+        color=MODEL_D_COLOR,
         linewidth=2,
-        label=r"$K_{\mathrm{train}}$",
+        linestyle="-",
+        label=TRAIN_LABEL,
     )
 
+    # Testing: dashed line + open-circle markers
     axes[0].semilogy(
         epochs,
         test_losses,
-        color=TEST_COLOR,
+        color=MODEL_D_COLOR,
         linewidth=2,
         linestyle="--",
-        label=r"$K_{\mathrm{test}}$",
+        label=TEST_LABEL,
+        marker="o",
+        markevery=every,
+        markersize=5,
+        markerfacecolor="white",
+        markeredgecolor=MODEL_D_COLOR,
+        markeredgewidth=1.3,
     )
 
     axes[0].set_xlabel("Epoch", fontsize=LABEL_FS)
@@ -396,30 +425,34 @@ def plot_training_loss_accuracy(
         alpha=0.35,
     )
 
-    axes[0].legend(
-        frameon=True,
-        fontsize=LEGEND_FS,
-    )
-
     # ========================================================
     # (b) Accuracy vs Epoch
     # ========================================================
 
+    # Training: solid line
     axes[1].plot(
         epochs,
         train_accuracies,
-        color=TRAIN_COLOR,
+        color=MODEL_D_COLOR,
         linewidth=2,
-        label=r"$K_{\mathrm{train}}$",
+        linestyle="-",
+        label=TRAIN_LABEL,
     )
 
+    # Testing: dashed line + open-circle markers
     axes[1].plot(
         epochs,
         test_accuracies,
-        color=TEST_COLOR,
+        color=MODEL_D_COLOR,
         linewidth=2,
         linestyle="--",
-        label=r"$K_{\mathrm{test}}$",
+        label=TEST_LABEL,
+        marker="o",
+        markevery=every,
+        markersize=5,
+        markerfacecolor="white",
+        markeredgecolor=MODEL_D_COLOR,
+        markeredgewidth=1.3,
     )
 
     axes[1].set_xlabel("Epoch", fontsize=LABEL_FS)
@@ -436,13 +469,16 @@ def plot_training_loss_accuracy(
     acc_all = acc_all[np.isfinite(acc_all)]
 
     if acc_all.size > 0:
-        acc_lo = min(0.0, acc_all.min())
-        acc_hi = max(100.0, acc_all.max())
-        acc_pad = 0.03 * (acc_hi - acc_lo)
-        axes[1].set_ylim(acc_lo - acc_pad, acc_hi + acc_pad)
-        axes[1].yaxis.set_major_locator(
-            MaxNLocator(nbins=6, steps=[1, 2, 5, 10])
-        )
+        # Ticks step down from 100 until the lowest value is covered, so
+        # negative early-epoch accuracies are shown as well.
+        lo = min(0.0, acc_all.min())
+        step = 20 * max(1, int(np.ceil((100.0 - lo) / 160.0)))
+        n_steps = int(np.ceil((100.0 - lo) / step))
+        ticks = 100.0 - step * np.arange(n_steps, -1, -1)
+        top = max(100.0, acc_all.max())
+        pad = 0.03 * (top - ticks[0])
+        axes[1].set_yticks(ticks)
+        axes[1].set_ylim(ticks[0] - pad, top + pad)
 
     axes[1].grid(
         True,
@@ -451,22 +487,18 @@ def plot_training_loss_accuracy(
         alpha=0.35,
     )
 
-    axes[1].legend(
-        frameon=True,
-        fontsize=LEGEND_FS,
-    )
-
-    
- 
     # ========================================================
     # Axis limits (all data + margin) and outward ticks
     # ========================================================
 
     # same margin as every other figure (at least half an epoch)
-    ep_lim = _padded_limits(epochs, pad_fraction=X_MARGIN, min_pad=0.5)
+    x_max = max(len(epochs), EPOCH_AXIS_MAX or 0)
+    pad = X_MARGIN * x_max
 
     for ax_i in axes:
-        ax_i.set_xlim(*ep_lim)
+        ax_i.set_xlim(-pad, x_max + pad)
+        if EPOCH_AXIS_MAX and x_max == EPOCH_AXIS_MAX:
+            ax_i.set_xticks(np.arange(0, x_max + 1, 1000))
         _style_linear_axis(ax_i)
 
     _style_log_axis(axes[0])
@@ -478,10 +510,27 @@ def plot_training_loss_accuracy(
     )
 
     # ========================================================
-    # Layout
+    # Legend outside the axes (above both panels).  Both panels use
+    # the same colour and line styles, so one legend serves the whole
+    # figure.
     # ========================================================
 
-    fig.tight_layout()
+    handles, labels = axes[0].get_legend_handles_labels()
+
+    fig.legend(
+        handles, labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.0),
+        ncol=2,
+        frameon=LEGEND_FRAME,
+        fontsize=LEGEND_FS,
+    )
+
+    # ========================================================
+    # Layout (top of the figure is left free for the legend)
+    # ========================================================
+
+    fig.tight_layout(rect=(0, 0, 1, 0.90))
 
     save_figure(
         fig,
@@ -493,8 +542,8 @@ def plot_training_loss_accuracy(
             "test_losses": np.asarray(test_losses),
             "train_accuracies": np.asarray(train_accuracies),
             "test_accuracies": np.asarray(test_accuracies),
-            
         },
+        write_data=write_data,
     )
   
 # ============================================================
@@ -758,9 +807,9 @@ def _style_log_axis(ax, ylim=None):
 
     ax.set_yscale("log")
 
-    ax.yaxis.set_major_locator(LogLocator(base=10, numticks=15))
+    ax.yaxis.set_major_locator(LogLocator(base=10, numticks=100))
     ax.yaxis.set_minor_locator(
-        LogLocator(base=10, subs=np.arange(2, 10), numticks=15)
+        LogLocator(base=10, subs=np.arange(2, 10), numticks=100)
     )
     ax.yaxis.set_minor_formatter(NullFormatter())
 
@@ -978,6 +1027,77 @@ def plot_k_diagnostics(
     H_err_stats    = _summary_stats(H_err_box)
     L_err_stats    = _summary_stats(L_err_box)
 
+    diag = {
+        "k_value": k_val,
+        "m": m, "M": M, "alpha": alpha, "beta": beta,
+        "t_grid": t_grid,
+        "solution_residual": sol_residual,
+        "H_err_pinn": H_err_pinn,
+        "H_err_em": H_err_em,
+        "L_err_pinn": L_err_pinn,
+        "L_err_em": L_err_em,
+        "per_k_rms": sol_residual_box,
+        "per_k_herr": H_err_box,
+        "per_k_lerr": L_err_box,
+
+        "per_k_rms_stats": residual_stats,
+        "per_k_herr_stats": H_err_stats,
+        "per_k_lerr_stats": L_err_stats,
+    }
+
+    # Linear momentum error
+    P_em = linear_momentum_numpy(z_em)
+    P_err_em = np.linalg.norm(P_em - P_em[0], axis=1)
+
+    em = {
+        "k_value": k_val,
+        "m": m, "M": M, "alpha": alpha, "beta": beta,
+        "t_grid": t_grid,
+        "H_err_em": H_err_em,
+        "L_err_em": L_err_em,
+        "P_err_em": P_err_em,
+    }
+
+    _draw_k_diagnostics(diag, output_dir, box_yscale=box_yscale)
+    _draw_gonzalez(em, output_dir)
+
+
+def _power_of_ten_axis(ax, y_max):
+    """Linear y-axis from 0 to at least y_max; every tick is written with
+    the same power of ten, e.g. 10^-3, 2 x 10^-3, ..."""
+
+    y_max = float(y_max) or 1.0
+    ticks = MaxNLocator(nbins=7, steps=[1, 2, 2.5, 5, 10]).tick_values(
+        0.0, y_max)
+    e = int(np.floor(np.log10(y_max)))
+
+    def label(y):
+        c = y / 10.0 ** e
+        if np.isclose(c, 0):
+            return "0"
+        text = (rf"10^{{{e}}}" if np.isclose(c, 1)
+                else rf"{c:g}\times10^{{{e}}}")
+        return rf"$\mathdefault{{{text}}}$"
+
+    ax.set_yticks(ticks)
+    ax.set_yticklabels([label(t) for t in ticks])
+    ax.set_ylim(-X_MARGIN * ticks[-1], (1.0 + X_MARGIN) * ticks[-1])
+    _style_linear_axis(ax)
+
+
+def _draw_k_diagnostics(data, output_dir, box_yscale="linear",
+                        write_data=True):
+    """Draw figure 1 from computed or saved figure data."""
+
+    k_val            = float(data["k_value"])
+    t_grid           = np.asarray(data["t_grid"], dtype=float)
+    sol_residual     = np.asarray(data["solution_residual"], dtype=float)
+    H_err_pinn       = np.asarray(data["H_err_pinn"], dtype=float)
+    L_err_pinn       = np.asarray(data["L_err_pinn"], dtype=float)
+    sol_residual_box = np.asarray(data["per_k_rms"], dtype=float)
+    H_err_box        = np.asarray(data["per_k_herr"], dtype=float)
+    L_err_box        = np.asarray(data["per_k_lerr"], dtype=float)
+
     # --------------------------------------------------------
     # One consistent colour / line style per quantity
     # --------------------------------------------------------
@@ -1089,88 +1209,57 @@ def plot_k_diagnostics(
 
         box_data.append(v)
 
-    positions = [1, 2, 3]
+    # Conservation errors use the LEFT axis, the solution residual the
+    # RIGHT axis (both linear).  With box_yscale="log" one axis is shared.
+    twin = box_yscale != "log"
+    ax_right = ax_box.twinx() if twin else ax_box
 
-    bp = ax_box.boxplot(
-        box_data,
-        positions=positions,
-        widths=0.5,
-        patch_artist=True,
-        showmeans=True,
-        manage_ticks=False,
-    )
+    order = [1, 2, 0]                       # Hamiltonian, angular, residual
+    targets = [ax_box, ax_box, ax_right]
 
-    for i, (_, color, _) in enumerate(box_series):
+    for pos, i, ax in zip([1, 2, 3], order, targets):
 
-        bp["boxes"][i].set(
-            facecolor=to_rgba(color, 0.25),
-            edgecolor=color,
-            linewidth=1.6,
+        color = box_series[i][1]
+        bp = ax.boxplot(
+            [box_data[i]],
+            positions=[pos],
+            widths=0.5,
+            patch_artist=True,
+            showmeans=True,
+            manage_ticks=False,
+            whis=(0, 100),     # whiskers span min to max: all data shown
         )
 
-        for line in bp["whiskers"][2 * i:2 * i + 2]:
+        bp["boxes"][0].set(facecolor=to_rgba(color, 0.25),
+                           edgecolor=color, linewidth=1.6)
+        for line in bp["whiskers"] + bp["caps"]:
             line.set(color=color, linewidth=1.6)
-
-        for line in bp["caps"][2 * i:2 * i + 2]:
-            line.set(color=color, linewidth=1.6)
-
-        bp["medians"][i].set(color=color, linewidth=2.2)
-
-        bp["fliers"][i].set(
-            marker="o",
-            markersize=4.5,
-            markerfacecolor="none",
-            markeredgecolor=color,
-        )
-
-        bp["means"][i].set(
-            marker="^",
-            markersize=7,
-            markerfacecolor=color,
-            markeredgecolor="black",
-            markeredgewidth=0.8,
-        )
+        bp["medians"][0].set(color=color, linewidth=2.2)
+        bp["means"][0].set(marker="^", markersize=7, markerfacecolor=color,
+                           markeredgecolor="black", markeredgewidth=0.8)
 
     ax_box.set_xlim(0.4, 3.6)
-    ax_box.set_xticks(positions)
-    ax_box.set_xticklabels(
-        [label for _, _, label in box_series],
-        fontsize=TICK_FS,
-    )
+    ax_box.set_xticks([1, 2, 3])
+    ax_box.set_xticklabels([box_series[i][2] for i in order],
+                           fontsize=TICK_FS)
 
-    if box_yscale == "log":
-
-        # Every box, whisker, cap, outlier and mean lies inside the data
-        # range passed here.
+    if twin:
+        _power_of_ten_axis(ax_box, max(box_data[1].max(), box_data[2].max()))
+        _power_of_ten_axis(ax_right, box_data[0].max())
+        ax_box.set_ylabel("Conservation error", fontsize=LABEL_FS)
+        ax_right.set_ylabel("Solution residual", fontsize=LABEL_FS,
+                            color=COLOR_RES)
+        ax_right.tick_params(axis="y", colors=COLOR_RES)
+        ax_box.axvline(2.5, color="0.5", linewidth=0.9, linestyle=":")
+        ax_box.grid(True, axis="y", linestyle="--", linewidth=0.5,
+                    alpha=0.35)
+        ax_box.set_axisbelow(True)
+    else:
         _style_log_axis(ax_box)
         adjust_axis_limits(
-            ax_box,
-            np.concatenate(box_data) if box_data else [],
+            ax_box, np.concatenate(box_data),
             axis="y", is_log_scale=True, max_steps=1, headroom=0.1,
         )
-
-    else:
-
-        all_box = np.concatenate(box_data) if box_data else np.array([])
-
-        ax_box.set_yscale("linear")
-        _style_linear_axis(ax_box)
-        adjust_axis_limits(
-            ax_box, all_box,
-            axis="y", is_log_scale=False, max_steps=1, headroom=0.1,
-            min_limit=0.0,
-        )
-
-        # Margin below zero as well: a box or whisker that starts near 0
-        # must not sit on (collapse onto) the x-axis.
-        lo_y, hi_y = ax_box.get_ylim()
-        ax_box.set_ylim(lo_y - X_MARGIN * (hi_y - lo_y), hi_y)
-
-        # Ticks only at 0 and powers of ten (must come after set_ylim)
-        _powers_of_ten_ticks(ax_box, n_decades=2)
-
-        ax_box.grid(True, linestyle="--", linewidth=0.5, alpha=0.35)
-        ax_box.set_axisbelow(True)
 
     # ax_box.set_ylabel(r"Error per test $k$")
     ax_box.set_title(
@@ -1195,33 +1284,20 @@ def plot_k_diagnostics(
         fig,
         output_dir,
         f"last_k_diagnostics_{k_val:.4f}",
-        figure_data={
-            "k_value": k_val,
-            "m": m, "M": M, "alpha": alpha, "beta": beta,
-            "t_grid": t_grid,
-            "solution_residual": sol_residual,
-            "H_err_pinn": H_err_pinn,
-            "H_err_em": H_err_em,
-            "L_err_pinn": L_err_pinn,
-            "L_err_em": L_err_em,
-            "per_k_rms": sol_residual_box,
-            "per_k_herr": H_err_box,
-            "per_k_lerr": L_err_box,
-
-            "per_k_rms_stats": residual_stats,
-            "per_k_herr_stats": H_err_stats,
-            "per_k_lerr_stats": L_err_stats,
-        },
+        figure_data=data,
+        write_data=write_data,
     )
 
-    # ========================================================
-    # González EM: Hamiltonian and linear-momentum conservation errors,
-    # plus angular-momentum conservation error.
-    # ========================================================
 
-    # Linear momentum error
-    P_em = linear_momentum_numpy(z_em)
-    P_err_em = np.linalg.norm(P_em - P_em[0], axis=1)
+def _draw_gonzalez(data, output_dir, write_data=True):
+    """Draw figure 2 from computed or saved figure data."""
+
+    k_val    = float(data["k_value"])
+    t_grid   = np.asarray(data["t_grid"], dtype=float)
+    H_err_em = np.asarray(data["H_err_em"], dtype=float)
+    L_err_em = np.asarray(data["L_err_em"], dtype=float)
+    P_err_em = np.asarray(data["P_err_em"], dtype=float)
+    t_span   = t_grid[-1] - t_grid[0]
 
     # Values below 1e-15 (including exact zeros) are cut off for the
     # log-scale display only and marked by squares.  The unmodified
@@ -1298,16 +1374,49 @@ def plot_k_diagnostics(
         fig_em,
         output_dir,
         f"gonzalez_em_conservation_errors_{k_val:.4f}",
-        figure_data={
-            "k_value": k_val,
-            "m": m, "M": M, "alpha": alpha, "beta": beta,
-            "t_grid": t_grid,
-            "H_err_em": H_err_em,
-            "L_err_em": L_err_em,
-            "P_err_em": P_err_em,
-        },
+        figure_data=data,
+        write_data=write_data,
     )
- 
+
+
+# ============================================================
+# Replot from saved data (no training, no model evaluation)
+# ============================================================
+
+def replot_from_saved(source_dir, output_dir=None, box_yscale="linear"):
+    """Redraw all training and diagnostics figures from <source_dir>/data.
+    The data pickles are only read."""
+
+    source_dir = Path(source_dir)
+    output_dir = Path(output_dir or source_dir / "replot")
+
+    def load_all(pattern):
+        files = sorted((source_dir / "data").glob(pattern))
+        if not files:
+            print(f"[replot] no file matching {pattern}")
+        for file in files:
+            print(f"[replot] {file.name}")
+            with open(file, "rb") as fh:
+                yield pickle.load(fh)
+
+    for d in load_all("training_loss_and_accuracy.data.pickle"):
+        print(f"[replot] saved epochs: {len(d['train_losses'])}")
+        plot_training_loss_accuracy(
+            d["train_losses"], d["test_losses"],
+            d["train_accuracies"], d["test_accuracies"],
+            output_dir, write_data=False,
+        )
+
+    for d in load_all("last_k_diagnostics_*.data.pickle"):
+        _draw_k_diagnostics(d, output_dir, box_yscale=box_yscale,
+                            write_data=False)
+
+    for d in load_all("gonzalez_em_conservation_errors_*.data.pickle"):
+        _draw_gonzalez(d, output_dir, write_data=False)
+
+    print(f"[replot] figures written to {output_dir / 'figures'}")
+
+
 # ============================================================
 # Optuna optimization history (objective vs trial)
 # ============================================================

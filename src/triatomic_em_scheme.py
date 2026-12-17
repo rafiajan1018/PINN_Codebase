@@ -3,7 +3,7 @@ Gonzalez Energy-Momentum Scheme for a 2D O-C-O Triatomic System.
 Canonical ordering: z=[q1x,q1y,q2x,q2y,q3x,q3y,p1x,p1y,p2x,p2y,p3x,p3y]
 
 Bond potential with the FIXED equilibrium vector r0 (Eq. (23)):
-    V(dq) = (k/2) rho^2 + (alpha/3) rho^3 + (beta/4) rho^4,   rho = ||dq - r0||
+    V(dq) = (k/2) rho^2 + (alpha/3) rho^3 + (beta/4) rho^4,   rho = ||dq ||- r0||
 
 Discrete gradient (scheme "bond"): the Gonzalez correction is applied to each bond
 vector d_j = q_{j+1} - q_j. It conserves H and the total linear momentum P exactly
