@@ -1,14 +1,160 @@
-# PINN Codebase
+# Hamiltonian PINN Codebase
 
-## coupled_oscillator
-- soft_pinn.py
-- hard_linear_soft_angular_pinn.py
-- freq_embeded_Train_trial48.py
+This repository contains PyTorch implementations of physics-informed neural networks (PINNs) for two Hamiltonian dynamical systems:
 
-## anharmonic_triatomic_chain
-- triatomic_freq_embeded_training.py
+1. A **two-particle coupled oscillator** with a spring parameter \(k\).
+2. A **planar anharmonic O-C-O triatomic chain** with parameterized bond stiffness \(k\).
 
-## How to run
-Requires numpy, scipy, torch and matplotlib (optuna for some features).
+The studies combine automatic differentiation with Hamiltonian equations of motion, initial-condition constraints, conservation laws, frequency-aware network inputs, Optuna hyperparameter searches, and comparisons against energy-momentum numerical integrators.
 
-    python coupled_oscillator/soft_pinn.py
+## Key Features
+
+- **Parameterized PINN training:** The input includes time \(t\) and spring constant \(k\), allowing one network to predict trajectories across many parameter values.
+- **Hamiltonian loss terms:** Training residuals enforce the canonical equations of motion and conserve the numerical Hamiltonian.
+- **Conservation constraints:** Models can enforce total linear momentum exactly through their output construction and add soft penalties for angular momentum and/or Hamiltonian drift.
+- **Hard initial conditions:** Trial functions encode the initial state with a factor based on \(1-\exp(-t)\), so the initial state is satisfied structurally.
+- **Frequency-embedded inputs:** Selected triatomic and coupled-oscillator PINNs use sinusoidal phase features derived from system normal-mode frequencies.
+- **Energy-momentum reference solutions:** The coupled-oscillator and triatomic-chain solvers provide discrete-gradient reference trajectories for validation and plotting.
+- **Hyperparameter optimization:** Optuna studies search network width, depth, activation, learning rate, gradient clipping, loss weights, and L-BFGS settings.
+- **Diagnostics:** Scripts produce trajectory plots, conservation plots, prediction errors, and optimization history.
+
+## Dependencies and Installation
+
+The core implementation uses:
+
+- Python 3
+- NumPy
+- SciPy
+- PyTorch
+- Matplotlib
+
+Some optimization and plotting workflows also use Optuna and Plotly.
+
+No package manifest is currently included. Install the required packages manually, for example:
+
+```bash
+pip install numpy scipy torch matplotlib optuna plotly
+```
+
+Run commands from the repository root.
+
+## Problem 1: Coupled Two-Particle Oscillator
+
+The coupled-oscillator problem is a planar two-particle Hamiltonian system.
+
+The state is
+
+```text
+z = [q1x, q1y, q2x, q2y, p1x, p1y, p2x, p2y]
+```
+
+and the Hamiltonian is
+
+\[
+H(z,k)=\frac{1}{2}\lVert p_1\rVert^2+\frac{1}{2}\lVert p_2\rVert^2
++\frac{k}{2}\lVert q_1-q_2\rVert^2.
+\]
+
+The spring constant is sampled in \([1,10]\), with a fixed 70/30 random train/test split over 500 values. Training points are evaluated over \(t\in[0,10]\).
+
+Available coupled-oscillator implementations include:
+
+| Script | Model characteristic |
+|---|---|
+| [`soft_pinn.py`](coupled_oscillator/scripts/soft_pinn.py) | Soft-penalized equations, Hamiltonian, and parameterized state |
+| [`hard_linear_soft_angular_pinn.py`](coupled_oscillator/scripts/hard_linear_soft_angular_pinn.py) | Hard linear-momentum construction with soft angular-momentum penalty |
+| [`freq_embeded_Train_trial48.py`](coupled_oscillator/scripts/freq_embeded_Train_trial48.py) | Frequency-embedded Optuna-adopted parameterized model |
+| [`siren parametric hard linear soft angular pinn.py`](coupled_oscillator/scripts/siren%20parametric%20hard%20linear%20soft%20angular%20pinn.py) | SIREN-style parameterized hard/soft conservation model |
+
+### Quick Start
+
+Run the soft-penalized coupled-oscillator PINN:
+
+```bash
+python coupled_oscillator/scripts/soft_pinn.py
+```
+
+Run the frequency-embedded coupled-oscillator model:
+
+```bash
+python coupled_oscillator/scripts/freq_embeded_Train_trial48.py
+```
+
+## Problem 2: Anharmonic Triatomic O-C-O Chain
+
+The second problem is a planar three-particle O-C-O chain. It uses outer masses \(m=1\), center mass \(M=10\), and a scalar bond rest length \(r_0=1\).
+
+The 12-component state is
+
+```text
+z = [q1x, q1y, q2x, q2y, q3x, q3y,
+     p1x, p1y, p2x, p2y, p3x, p3y]
+```
+
+For bond displacement \(d=q_{i+1}-q_i\), bond stretch \(s=\lVert d\rVert-r_0\), and coefficients \(\alpha\) and \(\beta\), the bond potential is
+
+\[
+V(s;k)=\frac{k}{2}s^2+\frac{\alpha}{3}s^3+\frac{\beta}{4}s^4.
+\]
+
+The PINN enforces total linear momentum algebraically, with
+\[
+p_3=P_0-p_1-p_2,
+\]
+and can additionally include angular-momentum and Hamiltonian residual terms in the loss. The frequency-embedded model adds sine and cosine features based on the two normal-mode frequencies.
+
+### Quick Start
+
+Train the triatomic-chain PINN:
+
+```bash
+python anharmonic_triatomic_chain/scripts/triatomic_freq_embeded_training.py
+```
+
+## Package Layout
+
+```text
+.
+├── README.md
+├── coupled_oscillator/
+│   ├── scripts/
+│   │   ├── soft_pinn.py
+│   │   ├── hard_linear_soft_angular_pinn.py
+│   │   ├── freq_embeded_Train_trial48.py
+│   │   └── siren parametric hard linear soft angular pinn.py
+│   └── src/
+│       ├── mechanics.py
+│       ├── em_scheme.py
+│       ├── diagnostics.py
+│       ├── experiment_logger.py
+│       ├── plot.py
+│       └── plotpinn.py
+├── anharmonic_triatomic_chain/
+│   ├── scripts/
+│   │   └── triatomic_freq_embeded_training.py
+│   └── src/
+│       ├── tri_mech_scalar_r0.py
+│       ├── tri_em_scalar_r0.py
+│       ├── diagnostics.py
+│       ├── experiment_logger.py
+│       └── plotpinn_triatomic.py
+└── .gitignore
+```
+
+`coupled_oscillator/src/` contains the Hamiltonian, equations of motion, momentum diagnostics, energy-momentum reference solver, plotting, and experiment logging shared by the coupled-oscillator scripts.
+
+`anharmonic_triatomic_chain/src/` contains the triatomic Hamiltonian and forces, normal-mode frequencies, Gonzalez-type reference solver, diagnostics, plotting, and experiment logging.
+
+## Training and Evaluation
+
+Training scripts generally perform the following steps:
+
+1. Generate a fixed 70/30 parameter split.
+2. Build the PINN and encode the initial conditions.
+3. Minimize equation, Hamiltonian, and conservation losses with Adam.
+4. Refine the best checkpoint with L-BFGS.
+5. Evaluate trajectories on unseen spring constants.
+6. Compare predictions with energy-momentum reference solutions.
+7. Save models, configuration files, plots, and experiment logs.
+
+Optuna databases, trial exports, and experiment outputs are generated locally.
