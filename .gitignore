@@ -18,6 +18,14 @@ results_archive/
 checkpoints/
 logs/
 
+# Optuna studies and generated optimization artifacts
+optuna*/
+optuna*
+*.db
+*.log
+*optuna*.csv
+*optuna*.html
+
 # Model files
 *.pt
 *.pth
@@ -29,9 +37,3 @@ logs/
 
 # Jupyter
 .ipynb_checkpoints/*
-
-# Track only Python files
-*
-!*/
-!*.py
-!.gitignore
