@@ -2,17 +2,17 @@
 
 This repository contains PyTorch implementations of physics-informed neural networks (PINNs) for two Hamiltonian dynamical systems:
 
-1. A **two-particle coupled oscillator** with a spring parameter \(k\).
-2. A **planar anharmonic O-C-O triatomic chain** with parameterized bond stiffness \(k\).
+1. A **two-particle coupled oscillator** with a spring parameter $k$.
+2. A **planar anharmonic O-C-O triatomic chain** with parameterized bond stiffness $k$.
 
 The studies combine automatic differentiation with Hamiltonian equations of motion, initial-condition constraints, conservation laws, frequency-aware network inputs, Optuna hyperparameter searches, and comparisons against energy-momentum numerical integrators.
 
 ## Key Features
 
-- **Parameterized PINN training:** The input includes time \(t\) and spring constant \(k\), allowing one network to predict trajectories across many parameter values.
+- **Parameterized PINN training:** The input includes time $t$ and spring constant $k$, allowing one network to predict trajectories across many parameter values.
 - **Hamiltonian loss terms:** Training residuals enforce the canonical equations of motion and conserve the numerical Hamiltonian.
 - **Conservation constraints:** Models can enforce total linear momentum exactly through their output construction and add soft penalties for angular momentum and/or Hamiltonian drift.
-- **Hard initial conditions:** Trial functions encode the initial state with a factor based on \(1-\exp(-t)\), so the initial state is satisfied structurally.
+- **Hard initial conditions:** Trial functions encode the initial state with a factor based on $1-\exp(-t)$, so the initial state is satisfied structurally.
 - **Frequency-embedded inputs:** Selected triatomic and coupled-oscillator PINNs use sinusoidal phase features derived from system normal-mode frequencies.
 - **Energy-momentum reference solutions:** The coupled-oscillator and triatomic-chain solvers provide discrete-gradient reference trajectories for validation and plotting.
 - **Hyperparameter optimization:** Optuna studies search network width, depth, activation, learning rate, gradient clipping, loss weights, and L-BFGS settings.
@@ -50,12 +50,13 @@ z = [q1x, q1y, q2x, q2y, p1x, p1y, p2x, p2y]
 
 and the Hamiltonian is
 
-\[
-H(z,k)=\frac{1}{2}\lVert p_1\rVert^2+\frac{1}{2}\lVert p_2\rVert^2
-+\frac{k}{2}\lVert q_1-q_2\rVert^2.
-\]
+$$
+H(z,k) = \frac{1}{2}\lVert p_1 \rVert^{2}
+  + \frac{1}{2}\lVert p_2 \rVert^{2}
+  + \frac{k}{2}\lVert q_1 - q_2 \rVert^{2}.
+$$
 
-The spring constant is sampled in \([1,10]\), with a fixed 70/30 random train/test split over 500 values. Training points are evaluated over \(t\in[0,10]\).
+The spring constant is sampled in $[1,10]$, with a fixed 70/30 random train/test split over 500 values. Training points are evaluated over $t\in[0,10]$.
 
 Available coupled-oscillator implementations include:
 
@@ -82,7 +83,7 @@ python coupled_oscillator/scripts/freq_embeded_Train_trial48.py
 
 ## Problem 2: Anharmonic Triatomic O-C-O Chain
 
-The second problem is a planar three-particle O-C-O chain. It uses outer masses \(m=1\), center mass \(M=10\), and a scalar bond rest length \(r_0=1\).
+The second problem is a planar three-particle O-C-O chain. It uses outer masses $m=1$, center mass $M=10$, and a scalar bond rest length $r_0=1$.
 
 The 12-component state is
 
@@ -91,16 +92,18 @@ z = [q1x, q1y, q2x, q2y, q3x, q3y,
      p1x, p1y, p2x, p2y, p3x, p3y]
 ```
 
-For bond displacement \(d=q_{i+1}-q_i\), bond stretch \(s=\lVert d\rVert-r_0\), and coefficients \(\alpha\) and \(\beta\), the bond potential is
+For bond displacement $d=q_{i+1}-q_i$, bond stretch $s=\lVert d\rVert-r_0$, and coefficients $\alpha$ and $\beta$, the bond potential is
 
-\[
-V(s;k)=\frac{k}{2}s^2+\frac{\alpha}{3}s^3+\frac{\beta}{4}s^4.
-\]
+$$
+V(s;k)=\frac{k}{2}s^{2}+\frac{\alpha}{3}s^{3}+\frac{\beta}{4}s^{4}.
+$$
 
 The PINN enforces total linear momentum algebraically, with
-\[
-p_3=P_0-p_1-p_2,
-\]
+
+$$
+p_{3}=\fP_{0}-p_{1}-p_{2},
+$$
+
 and can additionally include angular-momentum and Hamiltonian residual terms in the loss. The frequency-embedded model adds sine and cosine features based on the two normal-mode frequencies.
 
 ### Quick Start
@@ -110,6 +113,28 @@ Train the triatomic-chain PINN:
 ```bash
 python anharmonic_triatomic_chain/scripts/triatomic_freq_embeded_training.py
 ```
+
+## Hyperparameter Studies
+
+The Optuna study scripts are collected in `optuna_trial_studies/`.
+
+| Script | Model variant |
+|---|---|
+| [`Optuna freq input hard linear soft angular parametric pinn.py`](optuna_trial_studies/Optuna%20freq%20input%20hard%20linear%20soft%20angular%20parametric%20pinn.py) | Parameterized model with frequency inputs, hard linear momentum, and soft angular momentum |
+| [`Optuna hard linear soft angular pinn.py`](optuna_trial_studies/Optuna%20hard%20linear%20soft%20angular%20pinn.py) | Hard linear and soft angular momentum |
+| [`Optuna siren parametric hard linear soft angular pinn.py`](optuna_trial_studies/Optuna%20siren%20parametric%20hard%20linear%20soft%20angular%20pinn.py) | Parameterized SIREN with hard linear and soft angular momentum |
+| [`optuna_freq_input_hard_linear_anharmonic_triatomic_angular_objective_pinn.py`](optuna_trial_studies/optuna_freq_input_hard_linear_anharmonic_triatomic_angular_objective_pinn.py) | Anharmonic triatomic chain with frequency inputs, hard linear momentum, and an angular-momentum objective |
+| [`optuna_soft_penalized_parametric_pinn.py`](optuna_trial_studies/optuna_soft_penalized_parametric_pinn.py) | Parameterized model with soft penalties |
+
+## Runtime Benchmark
+
+`runtime_benchmark_triatomic.py` times a trained triatomic-chain PINN against the Gonzalez discrete-gradient solver. It does not train a model, but it requires a saved weights file whose architecture matches `triatomic_freq_embeded_training.py`:
+
+```bash
+python runtime_benchmark_triatomic.py path/to/model.pt
+```
+
+Results are written to `results/runtime_triatomic/`.
 
 ## Package Layout
 
@@ -138,6 +163,13 @@ python anharmonic_triatomic_chain/scripts/triatomic_freq_embeded_training.py
 │       ├── diagnostics.py
 │       ├── experiment_logger.py
 │       └── plotpinn_triatomic.py
+├── optuna_trial_studies/
+│   ├── Optuna freq input hard linear soft angular parametric pinn.py
+│   ├── Optuna hard linear soft angular pinn.py
+│   ├── Optuna siren parametric hard linear soft angular pinn.py
+│   ├── optuna_freq_input_hard_linear_anharmonic_triatomic_angular_objective_pinn.py
+│   └── optuna_soft_penalized_parametric_pinn.py
+├── runtime_benchmark_triatomic.py
 └── .gitignore
 ```
 
@@ -157,4 +189,4 @@ Training scripts generally perform the following steps:
 6. Compare predictions with energy-momentum reference solutions.
 7. Save models, configuration files, plots, and experiment logs.
 
-Optuna databases, trial exports, and experiment outputs are generated locally.
+The Optuna study scripts are included in the repository. Optuna databases, trial exports, and experiment outputs are generated locally.
