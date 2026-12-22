@@ -100,7 +100,7 @@ $$
 The PINN enforces total linear momentum algebraically, with
 
 ```math
-p_3 = P^{0} - p_1 - p_2,
+p_3 = P_{0} - p_1 - p_2,
 ```
 
 and can additionally include angular-momentum and Hamiltonian residual terms in the loss. The frequency-embedded model adds sine and cosine features based on the two normal-mode frequencies.
