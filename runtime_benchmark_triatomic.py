@@ -21,7 +21,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 HERE = Path(__file__).resolve().parent
-TRAINING_SCRIPT = HERE / "triatomic_freq_embeded_training.py"
+TRAINING_SCRIPT = HERE / "anharmonic_triatomic_chain" / "scripts" / "triatomic_freq_embeded_training.py"
 DUMMY_K = [0.5, 10.5, 11.0]   # throwaway warm-up values, not part of the results
 REPEATS = 5                 # timed runs per K_test value (median is kept)
 REF = "Gonzalez, 15 substeps"
@@ -107,7 +107,7 @@ def main():
         print(f"\r{i}/{len(k_test)} K_test values", end="", flush=True)
     print()
 
-    out = HERE.parent / "results" / "runtime_triatomic"
+    out = HERE / "results" / "runtime_triatomic"
     out.mkdir(parents=True, exist_ok=True)
 
     with open(out / "runtimes_ms.csv", "w", newline="") as f:
