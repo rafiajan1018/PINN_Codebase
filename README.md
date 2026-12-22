@@ -49,12 +49,11 @@ z = [q1x, q1y, q2x, q2y, p1x, p1y, p2x, p2y]
 ```
 
 and the Hamiltonian is
-
-$$
+```math
 H(z,k) = \frac{1}{2}\lVert p_1 \rVert^{2}
-  + \frac{1}{2}\lVert p_2 \rVert^{2}
-  + \frac{k}{2}\lVert q_1 - q_2 \rVert^{2}.
-$$
++ \frac{1}{2}\lVert p_2 \rVert^{2}
++ \frac{k}{2}\lVert q_1 - q_2 \rVert^{2}.
+```
 
 The spring constant is sampled in $[1,10]$, with a fixed 70/30 random train/test split over 500 values. Training points are evaluated over $t\in[0,10]$.
 
@@ -100,9 +99,9 @@ $$
 
 The PINN enforces total linear momentum algebraically, with
 
-$$
-p_{3}=\fP_{0}-p_{1}-p_{2},
-$$
+```math
+p_3 = P^{0} - p_1 - p_2,
+```
 
 and can additionally include angular-momentum and Hamiltonian residual terms in the loss. The frequency-embedded model adds sine and cosine features based on the two normal-mode frequencies.
 
