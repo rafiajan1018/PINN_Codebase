@@ -8,14 +8,14 @@ import matplotlib.pyplot as plt
 
 
 matplotlib.use("Agg")
-import diagnostics
-from tri_em_scalar_r0 import energy_momentum_solver
-from plotpinn_triatomic import *
-from experiment_logger import append_experiment_log
+import src.diagnostics
+from src.tri_em_scalar_r0 import energy_momentum_solver
+from src.plotpinn_triatomic import *
+from src.experiment_logger import append_experiment_log
 
 
 
-from tri_mech_scalar_r0 import (
+from src.tri_mech_scalar_r0 import (
 hamiltonian_torch,
     hamiltonian_numpy,
     linear_momentum_torch,

@@ -189,3 +189,74 @@ Training scripts generally perform the following steps:
 7. Save models, configuration files, plots, and experiment logs.
 
 The Optuna study scripts are included in the repository. Optuna databases, trial exports, and experiment outputs are generated locally.
+## Problem 3: Scaled 1D FPU alpha-beta Chain
+
+This is a separate study from the planar O-C-O chain. It uses a 1D chain of `N` moving particles (unit masses) with fixed ends, `q_0 = q_{N+1} = 0`, to study how PINN accuracy changes with system size (`N = 2, 4, 8`).
+
+```math
+H = \sum_{i=1}^{N} \frac{p_i^2}{2} + \sum_{i=0}^{N} V(q_{i+1}-q_i), \qquad
+V(r) = \frac{k}{2}r^2 + \frac{\alpha}{3}r^3 + \frac{\beta}{4}r^4
+```
+
+Energy is conserved. Linear momentum is not, because the ends are fixed.
+
+### Cases
+
+| Case | alpha | beta | Reference solution |
+|---|---|---|---|
+| `linear` | 0 | 0 | Exact normal modes |
+| `alpha` | 0.5 | 0 | Discrete-gradient integrator |
+| `beta` | 0 | 0.5 | Discrete-gradient integrator |
+| `full` | 0.5 | 0.5 | Discrete-gradient integrator |
+
+### Method
+
+- One model is trained for each `N` and case. Inputs are `t`, `k`, and sine/cosine of the `N` linear mode frequencies. Outputs are `q` and `p`.
+- The network has 3 hidden layers of 256 units with GELU. Initial conditions are imposed through the factor `1 - exp(-t)`.
+- The loss is `0.537 * equation residual + 0.463 * energy drift` (mean squared values).
+- Training uses 7000 Adam epochs, then 80 L-BFGS steps, with 1000 collocation points.
+- Time is `t` in [0, 10]. There are 500 values of `k` in [1, 10]: 350 for training and 150 unseen for testing. Validation uses 70 of the training values.
+- The test loss is recorded for plotting only. The best model is chosen by validation loss.
+- The initial state is at rest in the lowest `min(3, N)` modes, with harmonic energy 0.05 per particle (at `k = 1`).
+
+### Run
+
+From `anharmonic_triatomic_chain/`:
+
+```bash
+for n in 2 4 8; do
+for c in linear alpha beta full; do
+  out=results_fpu1d_v2/N$n/$c
+  run=$out/${c}_N${n}_seed0
+  python src/fpu_1d.py --case $c --N $n --out $out &&
+  mv $out/summary.csv $out/log.txt $run/ &&
+  python src/plot_fpu_1d.py $run
+done
+done
+```
+
+For a quick installation check only (not for results):
+
+```bash
+python src/fpu_1d.py --quick --out /tmp/check
+```
+
+### Outputs
+
+Each run is saved in `results_fpu1d_v2/N<n>/<case>/<case>_N<n>_seed0/`:
+
+| File | Content |
+|---|---|
+| `metrics.json`, `summary.csv` | Test errors and energy drift |
+| `config.json`, `log.txt` | Settings and training log |
+| `model.pt` | Best model weights |
+| `history.csv` | Training, validation and test loss |
+| `per_k.csv`, `time_curves.csv` | Errors against `k` and `t` |
+| `trajectories.npz`, `all_data.pickle` | Predicted and reference data |
+| `diagnostics.png`, `figures/` | Plots |
+
+`rel_error_q` and `rel_error_p` are RMS errors on the unseen `k` values. The `q` error is relative to the RMS displacement from the initial state.
+
+### Scope
+
+Generalization is tested only for unseen `k` within [1, 10]. It is not tested for other initial conditions, `t > 10`, or a different `N`.
