@@ -161,7 +161,9 @@ Results are written to `results/runtime_triatomic/`.
 │       ├── tri_em_scalar_r0.py
 │       ├── diagnostics.py
 │       ├── experiment_logger.py
-│       └── plotpinn_triatomic.py
+│       ├── plotpinn_triatomic.py
+│       ├── fpu_1d.py
+│       └── plot_fpu_1d.py
 ├── optuna_trial_studies/
 │   ├── Optuna freq input hard linear soft angular parametric pinn.py
 │   ├── Optuna hard linear soft angular pinn.py
