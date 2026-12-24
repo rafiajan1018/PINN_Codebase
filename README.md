@@ -1,9 +1,11 @@
 # Hamiltonian PINN Codebase
 
-This repository contains PyTorch implementations of physics-informed neural networks (PINNs) for two Hamiltonian dynamical systems:
+This repository contains PyTorch implementations of physics-informed neural networks (PINNs) for Hamiltonian dynamical systems:
 
 1. A **two-particle coupled oscillator** with a spring parameter $k$.
 2. A **planar anharmonic O-C-O triatomic chain** with parameterized bond stiffness $k$.
+3. A **1D FPU alpha-beta chain** with fixed ends, used to study scaling with system size.
+4. A **planar N-particle FPU-type chain** with free ends and alternating masses.
 
 The studies combine automatic differentiation with Hamiltonian equations of motion, initial-condition constraints, conservation laws, frequency-aware network inputs, Optuna hyperparameter searches, and comparisons against energy-momentum numerical integrators.
 
@@ -163,7 +165,8 @@ Results are written to `results/runtime_triatomic/`.
 │       ├── experiment_logger.py
 │       ├── plotpinn_triatomic.py
 │       ├── fpu_1d.py
-│       └── plot_fpu_1d.py
+│       ├── plot_fpu_1d.py
+│       └── fpu_chain2D.py
 ├── optuna_trial_studies/
 │   ├── Optuna freq input hard linear soft angular parametric pinn.py
 │   ├── Optuna hard linear soft angular pinn.py
@@ -221,44 +224,42 @@ Energy is conserved. Linear momentum is not, because the ends are fixed.
 - The test loss is recorded for plotting only. The best model is chosen by validation loss.
 - The initial state is at rest in the lowest `min(3, N)` modes, with harmonic energy 0.05 per particle (at `k = 1`).
 
-### Run
-
-From `anharmonic_triatomic_chain/`:
-
-```bash
-for n in 2 4 8; do
-for c in linear alpha beta full; do
-  out=results_fpu1d_v2/N$n/$c
-  run=$out/${c}_N${n}_seed0
-  python src/fpu_1d.py --case $c --N $n --out $out &&
-  mv $out/summary.csv $out/log.txt $run/ &&
-  python src/plot_fpu_1d.py $run
-done
-done
-```
-
-For a quick installation check only (not for results):
-
-```bash
-python src/fpu_1d.py --quick --out /tmp/check
-```
-
-### Outputs
-
-Each run is saved in `results_fpu1d_v2/N<n>/<case>/<case>_N<n>_seed0/`:
-
-| File | Content |
-|---|---|
-| `metrics.json`, `summary.csv` | Test errors and energy drift |
-| `config.json`, `log.txt` | Settings and training log |
-| `model.pt` | Best model weights |
-| `history.csv` | Training, validation and test loss |
-| `per_k.csv`, `time_curves.csv` | Errors against `k` and `t` |
-| `trajectories.npz`, `all_data.pickle` | Predicted and reference data |
-| `diagnostics.png`, `figures/` | Plots |
-
-`rel_error_q` and `rel_error_p` are RMS errors on the unseen `k` values. The `q` error is relative to the RMS displacement from the initial state.
-
 ### Scope
 
 Generalization is tested only for unseen `k` within [1, 10]. It is not tested for other initial conditions, `t > 10`, or a different `N`.
+
+
+## Problem 4: Planar N-Particle FPU-Type Chain
+
+This study extends the planar O-C-O chain to `N` particles with free ends, to examine how PINN performance changes with system size (`N = 2, 4, 6, 8, 9` by default). Masses alternate between `m = 1` (odd-numbered particles) and `M = 10` (even-numbered particles), so `N = 3` corresponds to the triatomic O-C-O problem.
+
+```math
+H = \sum_{i=1}^{N} \frac{\lVert p_i \rVert^{2}}{2m_i} + \sum_{i=1}^{N-1} V(\lVert q_{i+1}-q_i \rVert - r_0), \qquad
+V(s) = \frac{k}{2}s^{2} + \frac{\alpha}{3}s^{3} + \frac{\beta}{4}s^{4}
+```
+
+The rest length is `r0 = 1`. The state is `[q_1, ..., q_N, p_1, ..., p_N]`, where each entry is a 2-vector.
+
+### Cases
+
+| Case | alpha | beta |
+|---|---|---|
+| `harmonic` | 0 | 0 |
+| `alpha` | 0.5 | 0 |
+| `beta` | 0 | 0.5 |
+| `full` | 0.5 | 0.5 |
+
+Because `r0` is nonzero, the `harmonic` case is **not** a linear system: the bond length depends nonlinearly on the particle positions.
+
+### Method
+
+- One model is trained for each `N` and case. The six inputs are `t`, `k`, and sine/cosine of two frequencies. By default, these are the two normal-mode frequencies of the triatomic chain for every `N`.
+- The network has 3 hidden layers of 256 units with GELU and `4N - 2` outputs. The last momentum is computed as `p_N = P0 - (p_1 + ... + p_{N-1})`, which imposes conservation of total linear momentum as a hard constraint.
+- Initial conditions are imposed through the factor `1 - exp(-t)`.
+- The loss combines the mean squared equation residual, energy drift and angular momentum drift with weights 0.4339, 0.3738 and 0.1923.
+- The hyperparameters are those of the triatomic study and are the same for every `N`.
+- Training uses 7000 Adam epochs, followed by 80 L-BFGS steps (up to 300 iterations each), with 1000 collocation points.
+- Time is `t` in [0, 10]. There are 500 values of `k` in [1, 10]: 350 for training and 150 for testing. Validation uses 50 separately sampled values.
+- The test loss is recorded for monitoring only. The best model is chosen by validation loss.
+- Initially, the particles lie on the x-axis with unit spacing. The momenta are obtained by carrying the triatomic momenta over to `N` particles using the two lowest non-constant cosine modes. The total momentum is zero.
+- The reference solution uses a Gonzalez-type radial discrete-gradient integrator.
